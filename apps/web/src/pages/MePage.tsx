@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import {
+  Award,
   Clock3,
   ExternalLink,
   Eye,
@@ -24,6 +25,8 @@ import {
   formatLocation,
   ReceivedCommentListResponse,
   ReceivedLikeListResponse,
+  type BadgeWallItem,
+  type BadgeWallResponse,
   type Group,
   type MetaResponse,
   type OAuthAuthorizedAppListResponse,
@@ -54,6 +57,7 @@ import {
   type SiteFormState,
 } from '../lib/submissionForms';
 import Badge from '../components/Badge';
+import BadgeWall from '../components/BadgeWall';
 import Button, { buttonClass } from '../components/Button';
 import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
@@ -77,7 +81,7 @@ const SUBMISSION_TABS: { key: 'ALL' | SubmissionStatus; label: string }[] = [
   { key: 'REJECTED', label: '已驳回' },
 ];
 
-type ModuleKey = 'PROFILE' | 'OAUTH_APPS' | 'SUBMISSIONS' | 'INTERACTIONS' | 'PENALTY';
+type ModuleKey = 'PROFILE' | 'OAUTH_APPS' | 'BADGES' | 'SUBMISSIONS' | 'INTERACTIONS' | 'PENALTY';
 
 const MODULES: { key: ModuleKey; label: string; icon: LucideIcon; description: string }[] = [
   {
@@ -97,6 +101,12 @@ const MODULES: { key: ModuleKey; label: string; icon: LucideIcon; description: s
     label: '授权应用',
     icon: KeyRound,
     description: '这些外部网站已通过空间站通行证授权登录，可查看授权状态与最近授权时间。',
+  },
+  {
+    key: 'BADGES',
+    label: '勋章墙',
+    icon: Award,
+    description: '展示你已获得的全部勋章，完成对应条件即可点亮新的勋章。',
   },
   {
     key: 'SUBMISSIONS',
@@ -1014,6 +1024,53 @@ function AuthorizedAppsModule() {
   );
 }
 
+// 勋章墙模块：全部启用勋章 + 我的获得状态（含未获得灰态）
+function BadgesModule() {
+  const [items, setItems] = useState<BadgeWallItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setFailed(false);
+    api
+      .get<BadgeWallResponse>('/api/me/badges')
+      .then((result) => {
+        if (alive) setItems(result.items);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setFailed(true);
+        setItems([]);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [reloadKey]);
+
+  if (failed) {
+    return (
+      <EmptyState
+        title="暂时读不到勋章墙"
+        description="没能读取你的勋章列表，请稍后重试。"
+        icon={RefreshCw}
+        action={
+          <Button variant="secondary" size="sm" onClick={() => setReloadKey((key) => key + 1)}>
+            重试
+          </Button>
+        }
+      />
+    );
+  }
+
+  return <BadgeWall items={items} showUnearned loading={loading} emptyText="暂无勋章" />;
+}
+
 // ─── 页面：独立模块 ─────────────────────────────────────────────────────────
 
 export default function MePage() {
@@ -1024,6 +1081,7 @@ export default function MePage() {
   const [visited, setVisited] = useState<Record<ModuleKey, boolean>>({
     PROFILE: false,
     OAUTH_APPS: false,
+    BADGES: false,
     SUBMISSIONS: false,
     INTERACTIONS: true,
     PENALTY: false,
@@ -1082,6 +1140,12 @@ export default function MePage() {
       {visited.OAUTH_APPS ? (
         <div className={activeModule === 'OAUTH_APPS' ? '' : 'hidden'}>
           <AuthorizedAppsModule />
+        </div>
+      ) : null}
+
+      {visited.BADGES ? (
+        <div className={activeModule === 'BADGES' ? '' : 'hidden'}>
+          <BadgesModule />
         </div>
       ) : null}
 

@@ -24,6 +24,7 @@ interface AdminOAuthApp {
   clientId: string;
   redirectUris: string[];
   status: OAuthAppStatus;
+  badgeGrantEnabled: boolean;
   createdAt: string;
   activeTokenCount: number;
 }
@@ -35,6 +36,7 @@ interface AppFormState {
   homepageUrl: string;
   redirectUris: string; // 每行一个回调地址
   status: OAuthAppStatus;
+  badgeGrantEnabled: boolean;
 }
 
 type AppEditor = { mode: 'create' } | { mode: 'edit'; app: AdminOAuthApp };
@@ -47,7 +49,7 @@ interface SecretReveal {
 }
 
 function emptyForm(): AppFormState {
-  return { name: '', description: '', logoUrl: '', homepageUrl: '', redirectUris: '', status: 'ACTIVE' };
+  return { name: '', description: '', logoUrl: '', homepageUrl: '', redirectUris: '', status: 'ACTIVE', badgeGrantEnabled: false };
 }
 
 function formFromApp(app: AdminOAuthApp): AppFormState {
@@ -58,6 +60,7 @@ function formFromApp(app: AdminOAuthApp): AppFormState {
     homepageUrl: app.homepageUrl ?? '',
     redirectUris: app.redirectUris.join('\n'),
     status: app.status,
+    badgeGrantEnabled: app.badgeGrantEnabled,
   };
 }
 
@@ -143,6 +146,7 @@ export default function AdminOAuthAppsPage() {
       homepageUrl: form.homepageUrl.trim() || null,
       redirectUris,
       status: form.status,
+      badgeGrantEnabled: form.badgeGrantEnabled,
     };
     try {
       if (editor.mode === 'create') {
@@ -285,10 +289,11 @@ export default function AdminOAuthAppsPage() {
                   {app.clientId}
                 </code>
                 <span className="text-xs text-muted">{app.redirectUris.length} 个</span>
-                <div>
+                <div className="flex flex-wrap items-center gap-1">
                   <Badge tone={app.status === 'ACTIVE' ? 'mint' : 'neutral'}>
                     {OAUTH_APP_STATUS_LABELS[app.status] ?? app.status}
                   </Badge>
+                  {app.badgeGrantEnabled ? <Badge tone="violet">发勋章</Badge> : null}
                 </div>
                 <span className="text-xs text-muted">{app.activeTokenCount}</span>
                 <div className="flex items-center gap-1.5 lg:justify-end">
@@ -407,6 +412,20 @@ export default function AdminOAuthAppsPage() {
               onChange={(event) => setForm((prev) => ({ ...prev, redirectUris: event.target.value }))}
               placeholder={'https://example.com/auth/callback\nhttps://example.com/callback'}
             />
+          </Field>
+
+          <Field label="勋章发放权限" hint="开启后该应用可通过外部接口为用户发放勋章">
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+              <input
+                type="checkbox"
+                checked={form.badgeGrantEnabled}
+                onChange={(event) =>
+                  setForm((prev) => ({ ...prev, badgeGrantEnabled: event.target.checked }))
+                }
+                className="h-4 w-4 accent-amber"
+              />
+              允许该应用通过外部接口发放勋章
+            </label>
           </Field>
 
           {serverError ? (

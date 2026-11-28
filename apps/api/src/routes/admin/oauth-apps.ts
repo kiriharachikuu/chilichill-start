@@ -15,6 +15,7 @@ function toOAuthApp(app_: {
   clientId: string;
   redirectUris: string;
   status: string;
+  badgeGrantEnabled: boolean;
   createdAt: Date;
 }) {
   let redirectUris: string[] = [];
@@ -35,6 +36,7 @@ function toOAuthApp(app_: {
     clientId: app_.clientId,
     redirectUris,
     status: app_.status,
+    badgeGrantEnabled: app_.badgeGrantEnabled,
     createdAt: app_.createdAt.toISOString(),
   };
 }
@@ -73,6 +75,7 @@ export function adminOAuthAppsRoutes(app: FastifyInstance) {
           clientSecretHash,
           redirectUris: JSON.stringify(body.redirectUris),
           status: body.status,
+          badgeGrantEnabled: body.badgeGrantEnabled,
           createdById: actor.sub,
         },
       });
@@ -118,6 +121,7 @@ export function adminOAuthAppsRoutes(app: FastifyInstance) {
           homepageUrl: body.homepageUrl,
           redirectUris: JSON.stringify(body.redirectUris),
           status: body.status,
+          badgeGrantEnabled: body.badgeGrantEnabled,
         },
       });
 

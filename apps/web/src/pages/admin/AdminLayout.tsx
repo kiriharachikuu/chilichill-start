@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import {
   ArrowLeft,
+  Award,
   CalendarDays,
   ClipboardCheck,
   Flag,
@@ -57,6 +58,7 @@ const ADMIN_NAV_GROUPS: { title: string; items: AdminNavItem[] }[] = [
     items: [
       { to: '/admin/users', label: '用户管理', icon: Users, permission: PERMISSIONS.USER_MANAGE },
       { to: '/admin/oauth-apps', label: '接入应用', icon: KeyRound, permission: PERMISSIONS.SYSTEM_MANAGE },
+      { to: '/admin/badges', label: '勋章管理', icon: Award, permission: PERMISSIONS.SYSTEM_MANAGE },
       { to: '/admin/settings', label: '系统设置', icon: CloudCog, permission: PERMISSIONS.SYSTEM_MANAGE },
     ],
   },

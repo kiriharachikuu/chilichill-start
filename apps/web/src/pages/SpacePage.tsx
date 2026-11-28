@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CalendarDays, Globe2, Images, MapPin, Search, Sparkles, UsersRound } from 'lucide-react';
+import { Award, CalendarDays, Globe2, Images, MapPin, Search, Sparkles, UsersRound, type LucideIcon } from 'lucide-react';
 import {
+  type BadgeWallItem,
+  type BadgeWallResponse,
   type GalleryImage,
   type Group,
   type Site,
@@ -13,6 +15,7 @@ import { api } from '../lib/api';
 import { formatDateTime, gradientFor, initialOf } from '../lib/format';
 import { useGalleryInteractions } from '../lib/useGalleryInteractions';
 import { useToast } from '../components/Toast';
+import BadgeWall from '../components/BadgeWall';
 import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
 import GalleryCard from '../components/GalleryCard';
@@ -39,6 +42,9 @@ export default function SpacePage() {
   const [itemsLoading, setItemsLoading] = useState(false);
   const [selected, setSelected] = useState<GalleryImage | null>(null);
   const [measured, setMeasured] = useState<Record<string, { width: number; height: number }>>({});
+  const [badgeItems, setBadgeItems] = useState<BadgeWallItem[]>([]);
+  const [badgesLoading, setBadgesLoading] = useState(false);
+  const [badgesLoaded, setBadgesLoaded] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -50,6 +56,9 @@ export default function SpacePage() {
     setItems([]);
     setTotal(0);
     setSelected(null);
+    setBadgeItems([]);
+    setBadgesLoading(false);
+    setBadgesLoaded(false);
     reset();
     api
       .get<SpaceResponse>(`/api/users/uid/${uid ?? ''}`)
@@ -68,18 +77,19 @@ export default function SpacePage() {
     };
   }, [uid, reset]);
 
-  // 内容类型分页签：只显示有内容的类型，后续新增音乐/画作时在此追加即可
+  // 内容类型分页签：资源类只显示有内容的类型；勋章页签常驻（空时展示「还没有勋章」空态）
   const counts = data?.counts ?? { groups: 0, sites: 0, gallery: 0 };
-  const tabs = [
+  const tabs: { key: string; label: string; icon: LucideIcon; count?: number }[] = [
     { key: 'groups', label: '粉丝群', icon: UsersRound, count: counts.groups },
     { key: 'sites', label: '网站', icon: Globe2, count: counts.sites },
     { key: 'gallery', label: '画廊', icon: Images, count: counts.gallery },
-  ].filter((item) => item.count > 0);
+    { key: 'badges', label: '勋章', icon: Award, count: badgesLoaded ? badgeItems.length : undefined },
+  ].filter((item) => item.key === 'badges' || (item.count ?? 0) > 0);
   const activeTab = tab && tabs.some((item) => item.key === tab) ? tab : tabs[0]?.key ?? null;
 
-  // Tab 内分页加载资源
+  // Tab 内分页加载资源（勋章页签走独立加载逻辑）
   useEffect(() => {
-    if (!data || !activeTab) return;
+    if (!data || !activeTab || activeTab === 'badges') return;
     let alive = true;
     setItemsLoading(true);
     const type = activeTab === 'groups' ? 'GROUP' : activeTab === 'sites' ? 'SITE' : 'GALLERY';
@@ -106,6 +116,32 @@ export default function SpacePage() {
     };
   }, [data, activeTab, page, uid, toast]);
 
+  // 勋章页签：首次进入时懒加载，每个 uid 只请求一次（仅已获得）
+  useEffect(() => {
+    if (!data || activeTab !== 'badges' || badgesLoaded) return;
+    let alive = true;
+    setBadgesLoading(true);
+    api
+      .get<BadgeWallResponse>(`/api/users/uid/${uid ?? ''}/badges`)
+      .then((result) => {
+        if (!alive) return;
+        setBadgeItems(result.items);
+        setBadgesLoaded(true);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setBadgeItems([]);
+        setBadgesLoaded(true);
+        toast.error('勋章加载失败，请稍后再试');
+      })
+      .finally(() => {
+        if (alive) setBadgesLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [data, activeTab, badgesLoaded, uid, toast]);
+
   const handleTabChange = (key: string) => {
     if (key === tab) return;
     // 立即清空旧类型数据并进入加载态，避免一帧内用旧类型数据渲染新类型卡片
@@ -113,7 +149,7 @@ export default function SpacePage() {
     setPage(1);
     setItems([]);
     setTotal(0);
-    setItemsLoading(true);
+    setItemsLoading(key !== 'badges');
   };
 
   // 图片实际加载后上报真实尺寸，修正瀑布流占位高度
@@ -244,22 +280,22 @@ export default function SpacePage() {
         </div>
       </Card>
 
-      {tabs.length ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/8 bg-white/[0.03] p-1.5">
-          {tabs.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => handleTabChange(item.key)}
-                className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm transition ${
-                  active ? 'bg-amber/15 font-medium text-amber' : 'text-muted hover:bg-white/[0.04] hover:text-ink'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {item.label}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/8 bg-white/[0.03] p-1.5">
+        {tabs.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => handleTabChange(item.key)}
+              className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm transition ${
+                active ? 'bg-amber/15 font-medium text-amber' : 'text-muted hover:bg-white/[0.04] hover:text-ink'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {item.label}
+              {item.count !== undefined ? (
                 <span
                   className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] ${
                     active ? 'bg-amber/20 text-amber' : 'bg-white/8 text-muted'
@@ -267,24 +303,15 @@ export default function SpacePage() {
                 >
                   {item.count}
                 </span>
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <EmptyState
-          title="TA 还没有上传任何资源"
-          description="通过审核的投稿会展示在这里。欢迎先去逛逛群舱和站点。"
-          icon={Sparkles}
-          action={
-            <Link to="/groups" className="text-sm text-amber underline-offset-2 hover:underline">
-              去逛逛群舱
-            </Link>
-          }
-        />
-      )}
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
 
-      {itemsLoading ? (
+      {activeTab === 'badges' ? (
+        <BadgeWall items={badgeItems} showUnearned={false} loading={badgesLoading} emptyText="还没有勋章" />
+      ) : itemsLoading ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, index) => (
             <div key={index} className="h-64 animate-pulse rounded-2xl border border-white/8 bg-white/[0.03]" />
@@ -328,7 +355,7 @@ export default function SpacePage() {
         </div>
       ) : null}
 
-      {tabs.length ? (
+      {activeTab !== 'badges' ? (
         <div className="flex items-center gap-2 text-xs text-muted/70">
           <Sparkles className="h-3.5 w-3.5" /> 以上内容由运营团队审核后收录，感谢每一位贡献者。
         </div>

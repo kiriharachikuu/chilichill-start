@@ -37,6 +37,7 @@ const AdminTagsPage = lazy(() => import('./pages/admin/AdminTagsPage'));
 const AdminRulesPage = lazy(() => import('./pages/admin/AdminRulesPage'));
 const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage'));
 const AdminOAuthAppsPage = lazy(() => import('./pages/admin/AdminOAuthAppsPage'));
+const AdminBadgesPage = lazy(() => import('./pages/admin/AdminBadgesPage'));
 
 // ===== 首屏 boot 层控制 =====
 // 计时起点为 JS 模块初始化（HTML 静态层在此之前已由纯 CSS 播放）
@@ -118,6 +119,7 @@ export default function App() {
                   <Route path="rules" element={<AdminRulesPage />} />
                   <Route path="users" element={<AdminUsersPage />} />
                   <Route path="oauth-apps" element={<AdminOAuthAppsPage />} />
+                  <Route path="badges" element={<AdminBadgesPage />} />
                 </Route>
               </Route>
 

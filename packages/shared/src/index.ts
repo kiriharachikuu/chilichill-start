@@ -1126,6 +1126,8 @@ export const oauthAppInputSchema = z.object({
     .min(1, '至少配置一个回调地址')
     .max(10, '回调地址最多 10 个'),
   status: z.enum(OAUTH_APP_STATUSES).default('ACTIVE'),
+  // 允许该应用通过外部接口发放勋章（默认关闭）
+  badgeGrantEnabled: z.boolean().default(false),
 });
 export type OAuthAppInput = z.infer<typeof oauthAppInputSchema>;
 
@@ -1161,4 +1163,99 @@ export interface OAuthAuthorizedApp {
 
 export interface OAuthAuthorizedAppListResponse {
   items: OAuthAuthorizedApp[];
+}
+
+// ===== 成就勋章体系 =====
+
+// 获取条件类型：REGISTER 注册自动发放 / EXTERNAL 外部接口或管理员手动发放
+export const BADGE_CONDITION_TYPES = ['REGISTER', 'EXTERNAL'] as const;
+export type BadgeConditionType = (typeof BADGE_CONDITION_TYPES)[number];
+export const BADGE_CONDITION_TYPE_LABELS: Record<BadgeConditionType, string> = {
+  REGISTER: '自动·注册',
+  EXTERNAL: '外部·手动',
+};
+
+// 发放来源
+export const BADGE_GRANT_SOURCES = ['AUTO_REGISTER', 'EXTERNAL', 'ADMIN'] as const;
+export type BadgeGrantSource = (typeof BADGE_GRANT_SOURCES)[number];
+export const BADGE_GRANT_SOURCE_LABELS: Record<BadgeGrantSource, string> = {
+  AUTO_REGISTER: '注册自动发放',
+  EXTERNAL: '外部接口发放',
+  ADMIN: '管理员发放',
+};
+
+// 勋章稳定标识：外部发放接口按 key 引用，创建后不可修改
+const badgeKeySchema = z
+  .string()
+  .trim()
+  .regex(/^[a-z0-9_-]{2,32}$/, 'key 需为 2-32 位小写字母、数字、下划线或连字符');
+
+// 后台创建勋章入参
+export const badgeAdminInputSchema = z.object({
+  key: badgeKeySchema,
+  name: z.string().trim().min(1, '勋章名称不能为空').max(24, '勋章名称最多 24 个字'),
+  description: z.string().trim().max(200, '描述最多 200 个字').default(''),
+  icon: z.string().trim().min(1, '图标不能为空').max(500, '图标内容过长').default('🏅'),
+  conditionType: z.enum(BADGE_CONDITION_TYPES).default('EXTERNAL'),
+  enabled: z.boolean().default(true),
+  sortOrder: z.number().int().default(0),
+});
+export type BadgeAdminInput = z.infer<typeof badgeAdminInputSchema>;
+
+// 后台更新勋章入参：key 创建后不可改
+export const badgeAdminUpdateSchema = badgeAdminInputSchema.omit({ key: true }).partial();
+export type BadgeAdminUpdateInput = z.infer<typeof badgeAdminUpdateSchema>;
+
+// 管理员手动发放入参
+export const badgeManualGrantSchema = z.object({
+  uid: z.number({ error: '请输入用户 UID' }).int().positive('UID 需为正整数'),
+});
+
+// 外部发放接口入参：requestId 为幂等键（按应用维度唯一）；
+// 应用凭证通道必须带 uid，用户令牌通道只能给自己发（uid 可省略）
+export const openBadgeGrantSchema = z.object({
+  badgeKey: badgeKeySchema,
+  requestId: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{8,64}$/, 'requestId 需为 8-64 位字母、数字、下划线或连字符'),
+  uid: z.number().int().positive().optional(),
+});
+export type OpenBadgeGrantInput = z.infer<typeof openBadgeGrantSchema>;
+
+// 勋章基础视图
+export interface BadgeView {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  icon: string;
+  conditionType: BadgeConditionType;
+  enabled: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// 勋章墙条目：已获得附获取时间，未获得 grantedAt 为 null
+export interface BadgeWallItem extends BadgeView {
+  earned: boolean;
+  grantedAt: string | null;
+}
+
+export interface BadgeWallResponse {
+  items: BadgeWallItem[];
+}
+
+// 后台列表视图：附发放人数
+export interface AdminBadgeView extends BadgeView {
+  grantCount: number;
+}
+
+// 外部发放响应：重复请求（同 requestId 或已有勋章）返回幂等成功语义
+export interface OpenBadgeGrantResponse {
+  granted: boolean;
+  duplicate: boolean;
+  badgeKey: string;
+  grantedAt: string;
 }

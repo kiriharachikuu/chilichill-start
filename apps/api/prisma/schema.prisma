@@ -53,6 +53,7 @@ model User {
   oauthCodes      OAuthAuthorizationCode[] @relation("OAuthCodeUser")
   oauthTokens     OAuthAccessToken[]       @relation("OAuthTokenUser")
   oauthAppsCreated OAuthApp[]              @relation("OAuthAppCreator")
+  badges          UserBadge[]
 }
 
 model Group {
@@ -408,6 +409,8 @@ model OAuthApp {
   // 回调地址白名单：JSON 字符串数组，授权时精确匹配
   redirectUris     String   @default("[]")
   status           String   @default("ACTIVE")
+  // 允许该应用通过外部接口发放勋章（默认关闭，后台显式开启）
+  badgeGrantEnabled Boolean @default(false)
   createdBy        User?    @relation("OAuthAppCreator", fields: [createdById], references: [id])
   createdById      String?
   createdAt        DateTime @default(now())
@@ -446,4 +449,60 @@ model OAuthAccessToken {
   createdAt DateTime  @default(now())
 
   @@index([appId, userId])
+}
+
+// ===== 成就勋章体系 =====
+
+// 勋章定义：后台维护；conditionType ∈ REGISTER（注册自动发放）/ EXTERNAL（外部接口或管理员手动发放），
+// 取值由 @spaceport/shared 约束。key 为稳定标识，供外部发放接口引用，创建后不可修改。
+model Badge {
+  id            String   @id @default(cuid())
+  key           String   @unique
+  name          String
+  description   String   @default("")
+  // emoji 或 http(s) 图片 URL，前端按前缀区分渲染
+  icon          String   @default("🏅")
+  conditionType String   @default("EXTERNAL")
+  enabled       Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  grants        UserBadge[]
+  grantLogs     BadgeGrantLog[]
+}
+
+// 用户已获得勋章：createdAt 即获取时间；组合唯一保证一人一勋章仅一条（幂等核心）。
+// source ∈ AUTO_REGISTER / EXTERNAL / ADMIN；actorType ∈ SYSTEM / OAUTH_APP / ADMIN。
+model UserBadge {
+  id        String   @id @default(cuid())
+  badgeId   String
+  userId    String
+  source    String
+  actorType String?
+  actorId   String?
+  createdAt DateTime @default(now())
+  badge     Badge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+  user      User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([badgeId, userId])
+  @@index([userId, createdAt])
+}
+
+// 勋章发放日志：outcome ∈ GRANTED / DUPLICATE；requestId 为外部幂等键（仅外部发放必填），
+// 同应用同 requestId 仅记一条，重放请求直接回放 DUPLICATE。
+model BadgeGrantLog {
+  id        String   @id @default(cuid())
+  badgeId   String
+  userId    String
+  source    String
+  actorType String?
+  actorId   String?
+  requestId String?
+  outcome   String
+  createdAt DateTime @default(now())
+  badge     Badge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@unique([actorId, requestId])
+  @@index([badgeId, createdAt])
+  @@index([userId, createdAt])
 }

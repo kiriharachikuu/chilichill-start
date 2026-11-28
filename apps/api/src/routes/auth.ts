@@ -5,6 +5,7 @@ import { env } from '../env';
 import { HttpError, isUniqueViolation } from '../lib/errors';
 import { enforceRateLimit, withQueue } from '../lib/rate-limit';
 import { prisma } from '../prisma';
+import { grantRegisterBadges } from '../services/badges';
 import { consumeRegistrationCode, sendRegistrationCode } from '../services/email-verification';
 import { getStoredRegistrationSettings } from '../services/registration-settings';
 import { resetPassword, sendPasswordResetCode } from '../services/password-reset';
@@ -217,6 +218,9 @@ export function authRoutes(app: FastifyInstance) {
         });
       },
     );
+
+    // 注册成功自动发放 REGISTER 类勋章（如「欢迎加入」）；内部吞错，不阻断注册
+    await grantRegisterBadges(user.id, request.log);
 
     issueToken(app, reply, user);
     return reply.status(201).send({ user: toPublicUser(user) });

@@ -20,10 +20,12 @@ import { adminUsersRoutes } from './routes/admin/users';
 import { adminCommentReportRoutes } from './routes/admin/comment-reports';
 import { adminPenaltyRoutes } from './routes/admin/penalties';
 import { adminOAuthAppsRoutes } from './routes/admin/oauth-apps';
+import { adminBadgeRoutes } from './routes/admin/badges';
 import { adminSettingsRoutes } from './routes/admin/settings';
 import { adminActivitiesRoutes } from './routes/admin/activities';
 import { adminGalleryRoutes } from './routes/admin/gallery';
 import { authRoutes } from './routes/auth';
+import { badgeRoutes } from './routes/badges';
 import { publicActivitiesRoutes } from './routes/activities';
 import { publicGalleryRoutes } from './routes/gallery';
 import { publicPenaltyRoutes } from './routes/penalties';
@@ -34,6 +36,7 @@ import { publicSitesRoutes } from './routes/sites';
 import { seoRoutes } from './routes/seo';
 import { submissionsRoutes } from './routes/submissions';
 import { oauthRoutes } from './routes/oauth';
+import { openBadgeRoutes } from './routes/open-badges';
 import { tagsRoutes } from './routes/tags';
 import { uploadRoutes } from './routes/uploads';
 import { userRoutes } from './routes/users';
@@ -108,6 +111,7 @@ export async function buildApp() {
   authRoutes(app);
   uploadRoutes(app);
   userRoutes(app);
+  badgeRoutes(app);
   tagsRoutes(app);
   publicGroupsRoutes(app);
   qrcodeRoutes(app);
@@ -118,6 +122,7 @@ export async function buildApp() {
   seoRoutes(app);
   submissionsRoutes(app);
   oauthRoutes(app);
+  openBadgeRoutes(app);
   qqBotWebhookRoutes(app);
   adminTagsRoutes(app);
   adminRulesRoutes(app);
@@ -131,6 +136,7 @@ export async function buildApp() {
   adminPenaltyRoutes(app);
   adminSettingsRoutes(app);
   adminOAuthAppsRoutes(app);
+  adminBadgeRoutes(app);
   publicPenaltyRoutes(app);
 
   // 每日数据日报调度：按后台配置的时间（上海时区）注册；失败不阻塞启动
