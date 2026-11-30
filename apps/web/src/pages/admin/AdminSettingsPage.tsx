@@ -4,9 +4,11 @@ import {
   CloudCog,
   HardDrive,
   HeartHandshake,
+  LayoutPanelTop,
   Loader2,
   Mail,
   MessageSquare,
+  RotateCcw,
   Save,
   SendHorizonal,
   ShieldCheck,
@@ -14,12 +16,19 @@ import {
   Globe,
 } from 'lucide-react';
 import {
+  HOME_HERO_FALLBACK,
+  HOME_HERO_HTML_SAMPLE,
+  HOME_HERO_LAYOUTS,
+  HOME_HERO_LAYOUT_LABELS,
+  HOME_HERO_TEMPLATES,
   MAIL_SECRET_KEEP,
   QQ_BOT_DEFAULT_DAILY_REPORT_TIME,
   QQ_BOT_SECRET_KEEP,
   STORAGE_MODES,
   STORAGE_MODE_LABELS,
   STORAGE_SECRET_KEEP,
+  type HomeHeroLayout,
+  type HomeHeroSettings,
   type MailSettings,
   type QQBotNotifySettings,
   type QQBotSettings,
@@ -366,6 +375,7 @@ export default function AdminSettingsPage() {
       )}
 
       {/* 注册与邮件设置卡片独立加载，与上方存储设置互不影响 */}
+      <HeroSettingsCard />
       <SiteSettingsCard />
       <RegistrationSettingsCard />
       <MailSettingsCard />
@@ -540,6 +550,315 @@ function SiteSettingsCard() {
         </div>
       </Field>
       <div className="flex items-center justify-end border-t border-white/10 pt-4">
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={saving}
+          icon={saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+          onClick={() => void save()}
+        >
+          {saving ? '保存中…' : '保存设置'}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+interface HeroForm {
+  badge: string;
+  title: string;
+  subtitle: string;
+  ctaText: string;
+  secondaryText: string;
+  secondaryLink: string;
+  backgroundUrl: string;
+  overlayOpacity: number;
+  layout: HomeHeroLayout;
+  htmlCode: string;
+}
+
+const EMPTY_HERO: HeroForm = {
+  badge: '',
+  title: '',
+  subtitle: '',
+  ctaText: '',
+  secondaryText: '',
+  secondaryLink: '',
+  backgroundUrl: '',
+  overlayOpacity: HOME_HERO_FALLBACK.overlayOpacity,
+  layout: 'center',
+  htmlCode: '',
+};
+
+const HERO_LAYOUT_HINTS: Record<HomeHeroLayout, string> = {
+  center: '徽章、标题、按钮全部居中，经典大屏样式',
+  left: '内容靠左排版，更有杂志海报感',
+  minimal: '隐藏徽章与装饰条，标题更轻，干净克制',
+  custom: '用 HTML 代码完全自定义首屏内容',
+};
+
+const isVideoUrl = (url: string) => /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url);
+
+// 首页首屏内容：文案/按钮/背景后台可改，留空字段前台使用原始文案兜底
+function HeroSettingsCard() {
+  const toast = useToast();
+  const [form, setForm] = useState<HeroForm>(EMPTY_HERO);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const fetchSettings = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const res = await api.get<{ item: HomeHeroSettings }>('/api/admin/settings/hero');
+      const item = res.item;
+      setForm({
+        badge: item.badge ?? '',
+        title: item.title ?? '',
+        subtitle: item.subtitle ?? '',
+        ctaText: item.ctaText ?? '',
+        secondaryText: item.secondaryText ?? '',
+        secondaryLink: item.secondaryLink ?? '',
+        backgroundUrl: item.backgroundUrl ?? '',
+        overlayOpacity: item.overlayOpacity,
+        layout: item.layout,
+        htmlCode: item.htmlCode ?? '',
+      });
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchSettings();
+  }, [fetchSettings]);
+
+  const validate = useCallback((): boolean => {
+    const next: Record<string, string> = {};
+    if (Boolean(form.secondaryText.trim()) !== Boolean(form.secondaryLink.trim())) {
+      next['secondary'] = '次按钮文案与链接需同时填写（或同时留空）';
+    }
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  }, [form]);
+
+  const save = useCallback(async () => {
+    if (saving) return;
+    if (!validate()) return;
+    setSaving(true);
+    try {
+      await api.put<{ item: HomeHeroSettings }>('/api/admin/settings/hero', {
+        badge: form.badge.trim(),
+        title: form.title.trim(),
+        subtitle: form.subtitle.trim(),
+        ctaText: form.ctaText.trim(),
+        secondaryText: form.secondaryText.trim(),
+        secondaryLink: form.secondaryLink.trim(),
+        backgroundUrl: form.backgroundUrl.trim(),
+        overlayOpacity: form.overlayOpacity,
+        layout: form.layout,
+        htmlCode: form.htmlCode.trim(),
+      });
+      toast.success('首页首屏内容已保存并生效');
+      void fetchSettings();
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : '保存失败，请稍后再试');
+    } finally {
+      setSaving(false);
+    }
+  }, [saving, validate, form, toast, fetchSettings]);
+
+  const previewUrl = form.backgroundUrl.trim() || HOME_HERO_FALLBACK.backgroundUrl;
+
+  // 套用内容模板：只填充文案字段，背景/遮罩/布局保持不变，仍可微调后保存
+  const applyTemplate = (template: (typeof HOME_HERO_TEMPLATES)[number]) => {
+    setForm((prev) => ({ ...prev, ...template.values }));
+    setErrors({});
+    toast.info(`已套用模板「${template.name}」，可继续微调后保存`);
+  };
+
+  if (loading) {
+    return (
+      <Card className="flex items-center justify-center px-4 py-10 text-sm text-muted">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 首页首屏加载中…
+      </Card>
+    );
+  }
+  if (failed) {
+    return (
+      <Card className="flex items-center justify-center gap-3 px-4 py-10 text-sm text-muted">
+        首页首屏加载失败
+        <Button variant="ghost" size="sm" onClick={() => void fetchSettings()}>
+          重试
+        </Button>
+      </Card>
+    );
+  }
+  return (
+    <Card className="space-y-6 p-5 sm:p-6">
+      <p className="flex items-center gap-2 text-sm font-extrabold text-ink">
+        <LayoutPanelTop className="h-4 w-4 text-amber" />
+        首页首屏
+      </p>
+      <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs leading-relaxed text-muted">
+        配置首页顶部大屏的文案、按钮与背景；任意字段留空即使用系统默认文案（输入框占位内容）。保存后前台刷新即生效。
+      </div>
+      <Field label="内容模板" hint="一键填充下方文案字段（背景与布局不受影响），套用后可继续微调再保存">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {HOME_HERO_TEMPLATES.map((template) => (
+            <button
+              key={template.key}
+              type="button"
+              onClick={() => applyTemplate(template)}
+              className="flex flex-col items-start gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3.5 text-left transition hover:border-amber/60 hover:bg-amber/10"
+            >
+              <span className="text-sm font-extrabold text-ink">{template.name}</span>
+              <span className="text-[11px] leading-snug text-muted">{template.description}</span>
+            </button>
+          ))}
+        </div>
+      </Field>
+      <Field label="布局风格" hint="控制首屏内容的排版方式，保存后前台生效">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {HOME_HERO_LAYOUTS.map((value) => {
+            const active = form.layout === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setForm({ ...form, layout: value })}
+                className={`flex flex-col items-start gap-1.5 rounded-xl border px-4 py-3.5 text-left transition ${
+                  active
+                    ? 'border-amber/70 bg-amber/10'
+                    : 'border-white/10 bg-white/[0.04] hover:border-white/25'
+                }`}
+              >
+                <span className={`text-sm font-extrabold ${active ? 'text-amber' : 'text-ink'}`}>
+                  {HOME_HERO_LAYOUT_LABELS[value]}
+                </span>
+                <span className="text-[11px] leading-snug text-muted">{HERO_LAYOUT_HINTS[value]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </Field>
+      {form.layout === 'custom' ? (
+        <Field
+          label="HTML 代码"
+          hint="替换首屏内容区（背景与遮罩仍生效，下方文案字段不再生效）。样式请写内联 style，Tailwind 类不保证可用；留空则使用示例代码。仅管理员可编辑，请勿粘贴来路不明的代码。"
+        >
+          <div className="space-y-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setForm({ ...form, htmlCode: HOME_HERO_HTML_SAMPLE })}
+            >
+              填入示例代码
+            </Button>
+            <Textarea
+              rows={12}
+              value={form.htmlCode}
+              maxLength={20000}
+              onChange={(event) => setForm({ ...form, htmlCode: event.target.value })}
+              placeholder={HOME_HERO_HTML_SAMPLE}
+              className="font-mono text-xs leading-relaxed"
+            />
+          </div>
+        </Field>
+      ) : null}
+      <Field label="主标题" hint="访客打开网站第一眼看到的大字；回车换行（窄屏会自动合并为一行）">
+        <Textarea
+          rows={2}
+          value={form.title}
+          maxLength={120}
+          onChange={(event) => setForm({ ...form, title: event.target.value })}
+          placeholder={HOME_HERO_FALLBACK.title}
+        />
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="副标题" hint="可选，展示在主标题下方；留空不展示">
+          <Input
+            value={form.subtitle}
+            maxLength={120}
+            onChange={(event) => setForm({ ...form, subtitle: event.target.value })}
+            placeholder="例如：你的同好，都在这里。"
+          />
+        </Field>
+        <Field label="顶部标语徽章" hint="主标题上方的小字条">
+          <Input
+            value={form.badge}
+            maxLength={60}
+            onChange={(event) => setForm({ ...form, badge: event.target.value })}
+            placeholder={HOME_HERO_FALLBACK.badge}
+          />
+        </Field>
+        <Field label="主按钮文案" hint="点击行为固定：已登录进入群舱，未登录弹出登录框">
+          <Input
+            value={form.ctaText}
+            maxLength={20}
+            onChange={(event) => setForm({ ...form, ctaText: event.target.value })}
+            placeholder={HOME_HERO_FALLBACK.ctaText}
+          />
+        </Field>
+        <Field label="次按钮文案" error={errors['secondary']} hint="可选，与链接同时填写才展示">
+          <Input
+            value={form.secondaryText}
+            maxLength={20}
+            onChange={(event) => setForm({ ...form, secondaryText: event.target.value })}
+            placeholder="例如：了解更多"
+          />
+        </Field>
+        <Field label="次按钮链接" hint="站内路径（如 /about）或完整网址（新窗口打开）">
+          <Input
+            value={form.secondaryLink}
+            maxLength={500}
+            onChange={(event) => setForm({ ...form, secondaryLink: event.target.value })}
+            placeholder="/about"
+          />
+        </Field>
+        <Field label="背景图片 / 视频 URL" hint="支持 jpg / png / webp 图片或 mp4 / webm 视频地址；留空使用默认宣传片">
+          <Input
+            value={form.backgroundUrl}
+            maxLength={1000}
+            onChange={(event) => setForm({ ...form, backgroundUrl: event.target.value })}
+            placeholder={HOME_HERO_FALLBACK.backgroundUrl}
+          />
+        </Field>
+      </div>
+      <Field label="背景预览" hint="预览不含遮罩效果">
+        <div className="overflow-hidden rounded-xl border border-white/10">
+          {isVideoUrl(previewUrl) ? (
+            <video key={previewUrl} src={previewUrl} className="h-44 w-full object-cover" muted loop autoPlay playsInline />
+          ) : (
+            <img src={previewUrl} alt="首屏背景预览" className="h-44 w-full object-cover" />
+          )}
+        </div>
+      </Field>
+      <Field label={`遮罩不透明度：${form.overlayOpacity.toFixed(2)}`} hint="0 为完全透明，1 为纯黑；调低文字更难看清，建议 0.4 - 0.6">
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={form.overlayOpacity}
+          onChange={(event) => setForm({ ...form, overlayOpacity: Number(event.target.value) })}
+          className="w-full accent-amber"
+        />
+      </Field>
+      <div className="flex items-center justify-end gap-2 border-t border-white/10 pt-4">
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={saving}
+          icon={<RotateCcw className="h-3.5 w-3.5" />}
+          onClick={() => setForm(EMPTY_HERO)}
+        >
+          恢复默认
+        </Button>
         <Button
           variant="primary"
           size="sm"

@@ -3,11 +3,13 @@ import {
   MAIL_SECRET_KEEP,
   QQ_BOT_SECRET_KEEP,
   STORAGE_SECRET_KEEP,
+  homeHeroSettingsSchema,
   mailSettingsSchema,
   qqBotSettingsSchema,
   registrationSettingsSchema,
   siteSettingsSchema,
   storageSettingsSchema,
+  type HomeHeroSettings,
   type QQBotSettings,
   type RegistrationSettings,
   type SiteSettings,
@@ -43,6 +45,7 @@ import {
   getStoredSiteSettings,
   saveStoredSiteSettings,
 } from '../../services/site-settings';
+import { getStoredHomeHero, saveStoredHomeHero } from '../../services/home-hero';
 import {
   getStoredStorageSettings,
   saveStoredStorageSettings,
@@ -199,6 +202,19 @@ export function adminSettingsRoutes(app: FastifyInstance) {
   app.put('/api/admin/settings/site', { preHandler: [app.requireAdmin] }, async (request) => {
     const input = siteSettingsSchema.parse(request.body ?? {});
     const item: SiteSettings = await saveStoredSiteSettings(input);
+    return { item };
+  });
+
+  // ---- 首页首屏内容（hero 文案/按钮/背景，留空字段前台用原始文案兜底）----
+
+  app.get('/api/admin/settings/hero', { preHandler: [app.requireAdmin] }, async () => {
+    const item = await getStoredHomeHero();
+    return { item };
+  });
+
+  app.put('/api/admin/settings/hero', { preHandler: [app.requireAdmin] }, async (request) => {
+    const input = homeHeroSettingsSchema.parse(request.body ?? {});
+    const item: HomeHeroSettings = await saveStoredHomeHero(input);
     return { item };
   });
 

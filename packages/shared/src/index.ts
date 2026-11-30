@@ -301,6 +301,8 @@ export interface MetaResponse {
   registration: { emailCodeRequired: boolean };
   // 站点信息（备案号/联系邮箱/赞助支持），About 页从 meta 读取，后台「站点信息」可改
   about: SiteSettings;
+  // 首页首屏内容，后台「首页首屏」可改，留空字段前台用原始文案兜底
+  hero: HomeHeroSettings;
 }
 
 export interface NavModule {
@@ -1012,6 +1014,167 @@ export const siteSettingsSchema = z.object({
     .nullable()
     .transform((value) => (value ?? []).filter((url) => url.length > 0)),
 });
+
+// 首屏布局风格：居中（默认）/ 左对齐 / 极简（隐藏徽章与装饰条，标题更轻）/ 自定义 HTML
+export const HOME_HERO_LAYOUTS = ['center', 'left', 'minimal', 'custom'] as const;
+export type HomeHeroLayout = (typeof HOME_HERO_LAYOUTS)[number];
+export const HOME_HERO_LAYOUT_LABELS: Record<HomeHeroLayout, string> = {
+  center: '居中经典',
+  left: '左对齐',
+  minimal: '极简',
+  custom: '自定义 HTML',
+};
+
+// 首页首屏（hero）内容设置：后台可改，字段留空时前台使用 HOME_HERO_FALLBACK 兜底
+export interface HomeHeroSettings {
+  badge: string | null; // 顶部标语徽章
+  title: string | null; // 主标题，\n 表示换行
+  subtitle: string | null; // 副标题（可选，兜底无副标题）
+  ctaText: string | null; // 主按钮文案（点击行为固定：已登录进群舱，未登录弹登录）
+  secondaryText: string | null; // 次按钮文案（与 secondaryLink 同时配置才展示）
+  secondaryLink: string | null; // 次按钮链接（站内路径或完整 URL）
+  backgroundUrl: string | null; // 背景图片/视频地址
+  overlayOpacity: number; // 遮罩不透明度 0-1
+  layout: HomeHeroLayout; // 布局风格（旧数据缺省回落 center）
+  htmlCode: string | null; // 自定义 HTML（仅 layout=custom 时生效，留空使用示例代码）
+}
+
+export const HOME_HERO_EMPTY: HomeHeroSettings = {
+  badge: null,
+  title: null,
+  subtitle: null,
+  ctaText: null,
+  secondaryText: null,
+  secondaryLink: null,
+  backgroundUrl: null,
+  overlayOpacity: 0.55,
+  layout: 'center',
+  htmlCode: null,
+};
+
+// 前台原始文案作为兜底值；后台表单也用它们做占位提示
+export const HOME_HERO_FALLBACK = {
+  badge: 'Signal Online · Welcome Aboard',
+  title: '把散落的粉丝信号\n收进同一块站牌。',
+  subtitle: '',
+  ctaText: '开启航行',
+  secondaryText: '',
+  secondaryLink: '',
+  backgroundUrl: '/media/chilichill-2026-tour-teaser.mp4',
+  overlayOpacity: 0.55,
+};
+
+// 自定义 HTML 布局的示例代码（后台一键填入 / 留空时前台兜底）。
+// 注意：动态 HTML 里的 Tailwind 类不会被编译，样式请使用内联 style。
+export const HOME_HERO_HTML_SAMPLE = `<div style="text-align:center;color:#fff;">
+  <p style="display:inline-block;border:1px solid rgba(255,255,255,.6);padding:6px 12px;font-size:11px;font-weight:700;letter-spacing:.28em;text-transform:uppercase;margin:0;">Signal Online · Welcome Aboard</p>
+  <h2 style="margin:20px 0 0;font-size:52px;font-weight:900;line-height:1.15;letter-spacing:-0.04em;">把散落的粉丝信号<br>收进同一块站牌。</h2>
+  <p style="margin:16px 0 0;font-size:15px;color:rgba(255,255,255,.8);">这里是一行自定义副标题，改成你想说的话。</p>
+  <div style="width:96px;height:4px;background:#f59e0b;margin:24px auto 0;"></div>
+  <div style="margin-top:36px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+    <a href="/groups" style="display:inline-flex;align-items:center;height:48px;padding:0 32px;background:#fff;color:#111;font-weight:900;font-size:14px;text-decoration:none;">开启航行</a>
+    <a href="/about" style="display:inline-flex;align-items:center;height:48px;padding:0 32px;border:2px solid rgba(255,255,255,.7);color:#fff;font-weight:900;font-size:14px;text-decoration:none;">了解更多</a>
+  </div>
+</div>`;
+
+/** 逐字段兜底：后台留空（null/空串）的字段回落到原始文案 */
+export function resolveHomeHero(hero: HomeHeroSettings | null | undefined) {
+  return {
+    badge: hero?.badge || HOME_HERO_FALLBACK.badge,
+    title: hero?.title || HOME_HERO_FALLBACK.title,
+    subtitle: hero?.subtitle || HOME_HERO_FALLBACK.subtitle,
+    ctaText: hero?.ctaText || HOME_HERO_FALLBACK.ctaText,
+    secondaryText: hero?.secondaryText || HOME_HERO_FALLBACK.secondaryText,
+    secondaryLink: hero?.secondaryLink || HOME_HERO_FALLBACK.secondaryLink,
+    backgroundUrl: hero?.backgroundUrl || HOME_HERO_FALLBACK.backgroundUrl,
+    overlayOpacity: hero?.overlayOpacity ?? HOME_HERO_FALLBACK.overlayOpacity,
+    layout: hero?.layout ?? HOME_HERO_EMPTY.layout,
+    htmlCode: hero?.htmlCode || '',
+  };
+}
+
+export const homeHeroSettingsSchema = z.object({
+  badge: optionalTextField(60, '顶部标语'),
+  title: optionalTextField(120, '主标题'),
+  subtitle: optionalTextField(120, '副标题'),
+  ctaText: optionalTextField(20, '主按钮文案'),
+  secondaryText: optionalTextField(20, '次按钮文案'),
+  secondaryLink: optionalTextField(500, '次按钮链接'),
+  backgroundUrl: optionalTextField(1000, '背景地址'),
+  overlayOpacity: z.number().min(0).max(1).default(HOME_HERO_EMPTY.overlayOpacity),
+  layout: z.enum(HOME_HERO_LAYOUTS).default(HOME_HERO_EMPTY.layout),
+  htmlCode: optionalTextField(20000, 'HTML 代码'),
+});
+
+// 首屏内容预设模板：后台一键填充文案字段（背景/遮罩/布局不受影响），套用后可继续微调再保存
+export interface HomeHeroTemplate {
+  key: string;
+  name: string;
+  description: string;
+  values: {
+    badge: string;
+    title: string;
+    subtitle: string;
+    ctaText: string;
+    secondaryText: string;
+    secondaryLink: string;
+  };
+}
+
+export const HOME_HERO_TEMPLATES: HomeHeroTemplate[] = [
+  {
+    key: 'default',
+    name: '默认站牌',
+    description: '系统原始文案，信号与站牌意象',
+    values: {
+      badge: HOME_HERO_FALLBACK.badge,
+      title: HOME_HERO_FALLBACK.title,
+      subtitle: '',
+      ctaText: HOME_HERO_FALLBACK.ctaText,
+      secondaryText: '',
+      secondaryLink: '',
+    },
+  },
+  {
+    key: 'tour',
+    name: '巡演集结',
+    description: '适合巡演 / 演出期间的召集氛围',
+    values: {
+      badge: 'Chilichill 2026 Tour · 巡演进行中',
+      title: '灯光亮起之前\n先在这里集合。',
+      subtitle: '巡演日程、同城伙伴与现场攻略，一站收齐。',
+      ctaText: '找到同城群',
+      secondaryText: '了解站点',
+      secondaryLink: '/about',
+    },
+  },
+  {
+    key: 'community',
+    name: '同好招募',
+    description: '突出社群氛围，引导加群与逛画廊',
+    values: {
+      badge: 'Fans Community · 同好招募中',
+      title: '一个人听歌\n不如一群人合唱。',
+      subtitle: '加入地区 / 院校粉丝群，和同频的人聊到深夜。',
+      ctaText: '立即加入',
+      secondaryText: '逛逛画廊',
+      secondaryLink: '/gallery',
+    },
+  },
+  {
+    key: 'welcome',
+    name: '极简问候',
+    description: '一句欢迎语，干净直接',
+    values: {
+      badge: 'Hello, Chilichill',
+      title: '欢迎来到 Chilichill 星港。',
+      subtitle: '',
+      ctaText: '进入群舱',
+      secondaryText: '',
+      secondaryLink: '',
+    },
+  },
+];
 
 // QQ 机器人推送分类型开关（旧存储数据缺省视为全开，保持既有行为）
 export interface QQBotNotifySettings {

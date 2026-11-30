@@ -1,4 +1,4 @@
-import { REGIONS, SITE_SETTINGS_EMPTY, type MetaResponse } from '@spaceport/shared';
+import { HOME_HERO_EMPTY, REGIONS, SITE_SETTINGS_EMPTY, type MetaResponse } from '@spaceport/shared';
 import { api } from './api';
 
 export const EMPTY_META: MetaResponse = {
@@ -9,6 +9,7 @@ export const EMPTY_META: MetaResponse = {
   modules: [],
   registration: { emailCodeRequired: true },
   about: SITE_SETTINGS_EMPTY,
+  hero: HOME_HERO_EMPTY,
 };
 
 function normalizeMeta(data: Partial<MetaResponse> | null | undefined): MetaResponse {
@@ -24,6 +25,7 @@ function normalizeMeta(data: Partial<MetaResponse> | null | undefined): MetaResp
     modules: data.modules ?? [],
     registration: data.registration ?? EMPTY_META.registration,
     about: { ...EMPTY_META.about, ...data.about },
+    hero: { ...EMPTY_META.hero, ...data.hero },
   };
 }
 

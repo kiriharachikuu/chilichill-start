@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -12,6 +12,8 @@ import {
   UsersRound,
 } from 'lucide-react';
 import {
+  resolveHomeHero,
+  HOME_HERO_HTML_SAMPLE,
   type ActivityListResponse,
   type Group,
   type GroupListResponse,
@@ -67,6 +69,14 @@ export default function HomePage() {
       .catch(() => setActivities([]));
   }, []);
 
+  // 首屏内容后台可改（系统设置 → 首页首屏），留空字段回落到原始文案
+  const hero = resolveHomeHero(meta.hero);
+  const heroIsVideo = /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(hero.backgroundUrl);
+  const heroTitleLines = hero.title.split('\n').filter((line) => line.length > 0);
+  const heroIsLeft = hero.layout === 'left';
+  const heroIsMinimal = hero.layout === 'minimal';
+  const heroIsCustom = hero.layout === 'custom';
+
   const disabledModules = (meta.modules.length ? meta.modules : MODULES)
     .filter((item) => !item.enabled)
     .map((item) => ({
@@ -112,36 +122,95 @@ export default function HomePage() {
   return (
     <>
       <section className="theme-static relative flex h-[calc(100svh-3.5rem)] min-h-[560px] items-center justify-center overflow-hidden border-b-2 border-ink bg-ink lg:h-screen">
-        <video
-          className="absolute inset-0 h-full w-full object-cover"
-          src="/media/chilichill-2026-tour-teaser.mp4"
-          autoPlay
-          muted
-          loop
-          playsInline
-          preload="auto"
-        />
-        <div className="absolute inset-0 bg-ink/55" />
-        <div className="relative z-10 mx-auto max-w-4xl px-6 text-center">
-          <p className="mb-5 inline-flex border border-white/60 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.28em] text-white">
-            Signal Online · Welcome Aboard
-          </p>
-          <h1 className="text-3xl font-black leading-tight tracking-[-0.04em] text-white sm:text-5xl lg:text-6xl">
-            把散落的粉丝信号
-            <br className="hidden sm:block" />
-            收进同一块站牌。
+        {heroIsVideo ? (
+          <video
+            key={hero.backgroundUrl}
+            className="absolute inset-0 h-full w-full object-cover"
+            src={hero.backgroundUrl}
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+          />
+        ) : (
+          <img
+            className="absolute inset-0 h-full w-full object-cover"
+            src={hero.backgroundUrl}
+            alt=""
+          />
+        )}
+        <div className="absolute inset-0 bg-ink" style={{ opacity: hero.overlayOpacity }} />
+        <div
+          className={`relative z-10 mx-auto w-full px-6 ${
+            heroIsCustom ? 'max-w-6xl' : heroIsLeft ? 'max-w-6xl text-left' : 'max-w-4xl text-center'
+          }`}
+        >
+          {heroIsCustom ? (
+            // 自定义 HTML：仅管理员可编辑，留空回落示例代码
+            <div dangerouslySetInnerHTML={{ __html: hero.htmlCode || HOME_HERO_HTML_SAMPLE }} />
+          ) : (
+            <Fragment>
+          {heroIsMinimal ? null : (
+            <p className="mb-5 inline-flex border border-white/60 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.28em] text-white">
+              {hero.badge}
+            </p>
+          )}
+          <h1
+            className={`leading-tight tracking-[-0.04em] text-white ${
+              heroIsMinimal
+                ? 'text-3xl font-extrabold sm:text-4xl lg:text-5xl'
+                : 'text-3xl font-black sm:text-5xl lg:text-6xl'
+            }`}
+          >
+            {heroTitleLines.map((line, index) => (
+              <Fragment key={index}>
+                {index > 0 ? <br className="hidden sm:block" /> : null}
+                {line}
+              </Fragment>
+            ))}
           </h1>
-          <div className="mx-auto mt-6 h-1 w-24 bg-amber" />
-          <div className="mt-9 flex justify-center">
+          {hero.subtitle ? (
+            <p className="mt-4 text-sm leading-relaxed text-white/80 sm:text-base">{hero.subtitle}</p>
+          ) : null}
+          {heroIsMinimal ? null : (
+            <div className={`mt-6 h-1 w-24 bg-amber ${heroIsLeft ? '' : 'mx-auto'}`} />
+          )}
+          <div
+            className={`mt-9 flex flex-wrap items-center gap-3 ${
+              heroIsLeft ? 'justify-start' : 'justify-center'
+            }`}
+          >
             <button
               type="button"
               onClick={handleStart}
               className="inline-flex h-12 items-center justify-center gap-2 border-2 border-white bg-white px-8 text-sm font-black text-ink transition-colors hover:border-amber hover:bg-amber hover:text-white"
             >
               <Play className="h-4 w-4" />
-              开启航行
+              {hero.ctaText}
             </button>
+            {hero.secondaryText && hero.secondaryLink ? (
+              hero.secondaryLink.startsWith('/') ? (
+                <Link
+                  to={hero.secondaryLink}
+                  className="inline-flex h-12 items-center justify-center border-2 border-white/70 px-8 text-sm font-black text-white transition-colors hover:border-amber hover:text-amber"
+                >
+                  {hero.secondaryText}
+                </Link>
+              ) : (
+                <a
+                  href={hero.secondaryLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-12 items-center justify-center border-2 border-white/70 px-8 text-sm font-black text-white transition-colors hover:border-amber hover:text-amber"
+                >
+                  {hero.secondaryText}
+                </a>
+              )
+            ) : null}
           </div>
+            </Fragment>
+          )}
         </div>
       </section>
 
