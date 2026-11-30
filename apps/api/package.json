@@ -11,6 +11,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:bootstrap": "tsx prisma/bootstrap.ts",
     "admin:promote": "tsx prisma/promote-admin.ts",
+    "badges:backfill": "tsx prisma/backfill-badges.ts",
     "db:reset": "prisma migrate reset --force",
     "test": "vitest run",
     "test:watch": "vitest",

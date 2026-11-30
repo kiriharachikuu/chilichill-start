@@ -62,7 +62,7 @@
 | 枚举 | 取值 | 说明 |
 | --- | --- | --- |
 | `conditionType` 获取条件 | `REGISTER` / `EXTERNAL` | 注册自动发放 / 外部接口发放 |
-| `source` 发放来源 | `REGISTER` / `EXTERNAL` / `ADMIN` | 注册自动 / 外部接口 / 管理员手动 |
+| `source` 发放来源 | `AUTO_REGISTER` / `EXTERNAL` / `ADMIN` | 注册自动 / 外部接口 / 管理员手动 |
 | `actorType` 发放主体 | `SYSTEM` / `OAUTH_APP` / `ADMIN` | 系统 / 接入应用 / 管理员 |
 
 ### 2.2 BadgeView（勋章基础信息）
@@ -400,9 +400,10 @@ curl -X POST https://<api-host>/api/open/badges/grant \
 
 ## 6. 自动发放说明（非接口）
 
-- 用户**注册成功**后，系统自动发放全部启用中的 `REGISTER` 类勋章（内置「欢迎加入」`key=welcome`），来源 `REGISTER`、主体 `SYSTEM`
+- 用户**注册成功**后，系统自动发放全部启用中的 `REGISTER` 类勋章（内置「欢迎加入」`key=welcome`），来源 `AUTO_REGISTER`、主体 `SYSTEM`
 - 自动发放失败只记服务端日志，**不阻断注册流程**
 - 自动发放同样幂等：同一用户不会重复获得同一勋章
+- **存量用户补发**：部署后在 `apps/api` 下运行 `npm run badges:backfill`，一次性给全部已注册用户补发所有启用中的注册类勋章；脚本幂等，可安全重复执行
 
 ---
 
