@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   resolveHomeHero,
+  HOME_HERO_FALLBACK,
   HOME_HERO_HTML_SAMPLE,
   type ActivityListResponse,
   type Group,
@@ -72,7 +73,11 @@ export default function HomePage() {
 
   // 首屏内容后台可改（系统设置 → 首页首屏），留空字段回落到原始文案
   const hero = resolveHomeHero(meta.hero);
-  const heroIsVideo = /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(hero.backgroundUrl);
+  // 外链背景加载失败（证书过期 / 404 等）时回落本地宣传片，避免首屏全黑
+  const [bgFailed, setBgFailed] = useState(false);
+  useEffect(() => setBgFailed(false), [hero.backgroundUrl]);
+  const bgUrl = bgFailed ? HOME_HERO_FALLBACK.backgroundUrl : hero.backgroundUrl;
+  const heroIsVideo = /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(bgUrl);
   const heroTitleLines = hero.title.split('\n').filter((line) => line.length > 0);
   const heroIsLeft = hero.layout === 'left';
   const heroIsMinimal = hero.layout === 'minimal';
@@ -125,9 +130,10 @@ export default function HomePage() {
       <section className="theme-static relative flex h-[calc(100svh-3.5rem)] min-h-[560px] items-center justify-center overflow-hidden border-b-2 border-ink bg-ink lg:h-screen">
         {heroIsVideo ? (
           <video
-            key={hero.backgroundUrl}
+            key={bgUrl}
             className="absolute inset-0 h-full w-full object-cover"
-            src={hero.backgroundUrl}
+            src={bgUrl}
+            onError={() => setBgFailed(true)}
             autoPlay
             muted
             loop
@@ -146,7 +152,8 @@ export default function HomePage() {
         ) : (
           <img
             className="absolute inset-0 h-full w-full object-cover"
-            src={hero.backgroundUrl}
+            src={bgUrl}
+            onError={() => setBgFailed(true)}
             alt=""
           />
         )}
