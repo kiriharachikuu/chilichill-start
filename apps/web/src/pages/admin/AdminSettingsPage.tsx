@@ -39,6 +39,7 @@ import {
   type StorageSettings,
 } from '@spaceport/shared';
 import { ApiError, api } from '../../lib/api';
+import { clearMetaCache } from '../../lib/meta';
 import Button from '../../components/Button';
 import Card from '../../components/Card';
 import { Field, Input, Select, Textarea } from '../../components/Field';
@@ -447,6 +448,7 @@ function SiteSettingsCard() {
         sponsorNote: form.sponsorNote.trim(),
         sponsorImages: form.sponsorImages.filter((url) => url.trim().length > 0),
       });
+      clearMetaCache();
       toast.success('站点信息已保存并生效');
       void fetchSettings();
     } catch (error) {
@@ -663,6 +665,7 @@ function HeroSettingsCard() {
         layout: form.layout,
         htmlCode: form.htmlCode.trim(),
       });
+      clearMetaCache();
       toast.success('首页首屏内容已保存并生效');
       void fetchSettings();
     } catch (error) {
@@ -707,21 +710,23 @@ function HeroSettingsCard() {
       <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs leading-relaxed text-muted">
         配置首页顶部大屏的文案、按钮与背景；任意字段留空即使用系统默认文案（输入框占位内容）。保存后前台刷新即生效。
       </div>
-      <Field label="内容模板" hint="一键填充下方文案字段（背景与布局不受影响），套用后可继续微调再保存">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {HOME_HERO_TEMPLATES.map((template) => (
-            <button
-              key={template.key}
-              type="button"
-              onClick={() => applyTemplate(template)}
-              className="flex flex-col items-start gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3.5 text-left transition hover:border-amber/60 hover:bg-amber/10"
-            >
-              <span className="text-sm font-extrabold text-ink">{template.name}</span>
-              <span className="text-[11px] leading-snug text-muted">{template.description}</span>
-            </button>
-          ))}
-        </div>
-      </Field>
+      {form.layout !== 'custom' ? (
+        <Field label="内容模板" hint="一键填充下方文案字段（背景与布局不受影响），套用后可继续微调再保存">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {HOME_HERO_TEMPLATES.map((template) => (
+              <button
+                key={template.key}
+                type="button"
+                onClick={() => applyTemplate(template)}
+                className="flex flex-col items-start gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3.5 text-left transition hover:border-amber/60 hover:bg-amber/10"
+              >
+                <span className="text-sm font-extrabold text-ink">{template.name}</span>
+                <span className="text-[11px] leading-snug text-muted">{template.description}</span>
+              </button>
+            ))}
+          </div>
+        </Field>
+      ) : null}
       <Field label="布局风格" hint="控制首屏内容的排版方式，保存后前台生效">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {HOME_HERO_LAYOUTS.map((value) => {
@@ -749,7 +754,7 @@ function HeroSettingsCard() {
       {form.layout === 'custom' ? (
         <Field
           label="HTML 代码"
-          hint="替换首屏内容区（背景与遮罩仍生效，下方文案字段不再生效）。样式请写内联 style，Tailwind 类不保证可用；支持 <script> 脚本（定时器在离开页面时自动清理）；留空则使用示例代码。仅管理员可编辑，请勿粘贴来路不明的代码。"
+          hint="替换首屏内容区（背景与遮罩仍生效，文案字段已隐藏）。只写内容，背景视频/图片请在「背景图片 / 视频 URL」填写，不要在 HTML 内嵌视频。样式请写内联 style，Tailwind 类不保证可用；支持 <script> 脚本（定时器在离开页面时自动清理）；留空则使用示例代码。仅管理员可编辑，请勿粘贴来路不明的代码。"
         >
           <div className="space-y-2">
             <Button
@@ -770,16 +775,20 @@ function HeroSettingsCard() {
           </div>
         </Field>
       ) : null}
-      <Field label="主标题" hint="访客打开网站第一眼看到的大字；回车换行（窄屏会自动合并为一行）">
-        <Textarea
-          rows={2}
-          value={form.title}
-          maxLength={120}
-          onChange={(event) => setForm({ ...form, title: event.target.value })}
-          placeholder={HOME_HERO_FALLBACK.title}
-        />
-      </Field>
+      {form.layout !== 'custom' ? (
+        <Field label="主标题" hint="访客打开网站第一眼看到的大字；回车换行（窄屏会自动合并为一行）">
+          <Textarea
+            rows={2}
+            value={form.title}
+            maxLength={120}
+            onChange={(event) => setForm({ ...form, title: event.target.value })}
+            placeholder={HOME_HERO_FALLBACK.title}
+          />
+        </Field>
+      ) : null}
       <div className="grid gap-4 sm:grid-cols-2">
+        {form.layout !== 'custom' ? (
+          <>
         <Field label="副标题" hint="可选，展示在主标题下方；留空不展示">
           <Input
             value={form.subtitle}
@@ -820,7 +829,12 @@ function HeroSettingsCard() {
             placeholder="/about"
           />
         </Field>
-        <Field label="背景图片 / 视频 URL" hint="支持 jpg / png / webp 图片或 mp4 / webm 视频地址；留空使用默认宣传片">
+          </>
+        ) : null}
+        <Field
+          label="背景图片 / 视频 URL"
+          hint="支持 jpg / png / webp 图片或 mp4 / webm 视频地址；留空使用默认宣传片。自定义 HTML 模式的背景也由此处提供"
+        >
           <Input
             value={form.backgroundUrl}
             maxLength={1000}
@@ -905,6 +919,7 @@ function RegistrationSettingsCard() {
       await api.put<{ item: RegistrationSettings }>('/api/admin/settings/registration', {
         emailCodeRequired,
       });
+      clearMetaCache();
       toast.success('注册设置已保存并生效');
     } catch (error) {
       toast.error(error instanceof ApiError ? error.message : '保存失败，请稍后再试');

@@ -133,6 +133,15 @@ export default function HomePage() {
             loop
             playsInline
             preload="auto"
+            // React 的 muted 只写 property 不写 attribute，路由切换重挂载时
+            // autoplay 可能被浏览器策略拦截；这里显式确保静音并主动播放
+            ref={(el) => {
+              if (el) {
+                el.muted = true;
+                const attempt = el.play();
+                if (attempt) attempt.catch(() => {});
+              }
+            }}
           />
         ) : (
           <img
