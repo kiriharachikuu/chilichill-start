@@ -33,6 +33,7 @@ const AdminActivitiesPage = lazy(() => import('./pages/admin/AdminActivitiesPage
 const AdminReportsPage = lazy(() => import('./pages/admin/AdminReportsPage'));
 const AdminPenaltiesPage = lazy(() => import('./pages/admin/AdminPenaltiesPage'));
 const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage'));
+const AdminQQBotPage = lazy(() => import('./pages/admin/AdminQQBotPage'));
 const AdminTagsPage = lazy(() => import('./pages/admin/AdminTagsPage'));
 const AdminRulesPage = lazy(() => import('./pages/admin/AdminRulesPage'));
 const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage'));
@@ -115,6 +116,7 @@ export default function App() {
                   <Route path="reports" element={<AdminReportsPage />} />
                   <Route path="penalties" element={<AdminPenaltiesPage />} />
                   <Route path="settings" element={<AdminSettingsPage />} />
+                  <Route path="qq-bot" element={<AdminQQBotPage />} />
                   <Route path="tags" element={<AdminTagsPage />} />
                   <Route path="rules" element={<AdminRulesPage />} />
                   <Route path="users" element={<AdminUsersPage />} />

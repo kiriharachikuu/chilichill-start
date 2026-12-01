@@ -174,8 +174,9 @@ describe('评论举报推送（路由级）', () => {
       groupOpenId: 'GID-REPORT',
       channelId: null,
       enabled: true,
-      notify: { submission: true, report: true, dailyReport: true },
+      notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
       dailyReportTime: '10:00',
+      siteBaseUrl: '',
     });
     const fetchMock = vi
       .fn()
@@ -206,8 +207,9 @@ describe('评论举报推送（路由级）', () => {
       groupOpenId: 'GID-REPORT',
       channelId: null,
       enabled: true,
-      notify: { submission: true, report: false, dailyReport: true },
+      notify: { submission: true, report: false, dailyReport: true, newGroup: true, newSite: true },
       dailyReportTime: '10:00',
+      siteBaseUrl: '',
     });
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
@@ -314,8 +316,9 @@ describe('每日数据日报', () => {
       groupOpenId: 'GID-DAILY',
       channelId: null,
       enabled: true,
-      notify: { submission: true, report: true, dailyReport: true },
+      notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
       dailyReportTime: '10:00',
+      siteBaseUrl: '',
     });
     const fetchMock = vi
       .fn()
@@ -336,8 +339,9 @@ describe('每日数据日报', () => {
       groupOpenId: 'GID-DAILY',
       channelId: null,
       enabled: true,
-      notify: { submission: true, report: true, dailyReport: false },
+      notify: { submission: true, report: true, dailyReport: false, newGroup: true, newSite: true },
       dailyReportTime: '10:00',
+      siteBaseUrl: '',
     });
     fetchMock.mockClear();
     await sendQQBotDailyReport(mockLogger());

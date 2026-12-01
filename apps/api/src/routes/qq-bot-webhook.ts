@@ -1,10 +1,10 @@
 import { createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
-import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { prisma } from '../prisma';
-import { fetchQQBotGroupInfo } from '../services/qq-bot/client';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { handleQQBotGroupEvent } from '../services/qq-bot/events';
 import { getStoredQQBotSettings } from '../services/qq-bot/settings';
 
 // ===== QQ 官方 webhook 回调（https://bot.q.qq.com/wiki/develop/api-v2/）=====
+// 备选事件通道：主推 WebSocket（services/qq-bot/ws-client.ts），平台侧回调地址与 WS 二选一。
 // 签名算法按官方文档（sign.html / event-emit.html）：
 // AppSecret 为任意字符串，对其 UTF-8 字节反复翻倍扩展至 >= 32 字节后截取前 32 字节作为
 // Ed25519 种子（seed），公钥/私钥均由该 seed 派生：
@@ -65,45 +65,6 @@ function signValidationPayload(appSecret: string, message: string): string {
   return cryptoSign(null, Buffer.from(message, 'utf8'), ed25519PrivateKey(appSecret)).toString('hex');
 }
 
-/** 群事件处理：捕获/移除机器人所在群，供后台推送目标下拉选择 */
-async function handleQQBotEvent(payload: QQBotWebhookEnvelope, log: FastifyBaseLogger): Promise<void> {
-  const type = payload.type ?? '';
-  const d = payload.d ?? {};
-  const groupOpenId = typeof d.group_openid === 'string' ? d.group_openid : '';
-  if (!groupOpenId) {
-    return;
-  }
-
-  // 机器人被移出群：删除捕获记录
-  if (type === 'GROUP_DEL_ROBOT') {
-    const removed = await prisma.botBoundGroup.deleteMany({ where: { groupOpenId } });
-    if (removed.count > 0) {
-      log.info({ groupOpenId }, 'qq-bot 机器人已移出群，删除捕获记录');
-    }
-    return;
-  }
-
-  // 被拉入群 / 收到群消息：入库并刷新最近活跃时间
-  if (type === 'GROUP_ADD_ROBOT' || type === 'GROUP_AT_MESSAGE_CREATE') {
-    const source = type === 'GROUP_ADD_ROBOT' ? 'GROUP_ADD_ROBOT' : 'GROUP_AT_MESSAGE_CREATE';
-    const existing = await prisma.botBoundGroup.findUnique({ where: { groupOpenId } });
-    // 群名为 best-effort 补充：群信息接口仅白名单机器人可用，失败不影响入库
-    let name = existing?.name ?? null;
-    if (!name) {
-      const info = await fetchQQBotGroupInfo(groupOpenId);
-      if (info.ok && info.groupName) {
-        name = info.groupName;
-      }
-    }
-    await prisma.botBoundGroup.upsert({
-      where: { groupOpenId },
-      update: { lastSeenAt: new Date(), source },
-      create: { groupOpenId, name, source },
-    });
-    log.info({ groupOpenId, source, name }, 'qq-bot 捕获群推送目标');
-  }
-}
-
 export async function qqBotWebhookRoutes(app: FastifyInstance) {
   await app.register(async (scope) => {
     // 子作用域内改用 buffer 解析 JSON：保留原始 body 供验签（不影响其他路由的 JSON 解析）
@@ -161,7 +122,7 @@ export async function qqBotWebhookRoutes(app: FastifyInstance) {
 
       // 事件处理 best-effort：失败仅记录日志，仍返回 2xx 避免平台重试风暴
       try {
-        await handleQQBotEvent(payload, request.log);
+        await handleQQBotGroupEvent(payload.type ?? '', payload.d ?? {}, request.log);
       } catch (error) {
         request.log.error({ err: error }, 'qq-bot webhook 事件处理失败');
       }

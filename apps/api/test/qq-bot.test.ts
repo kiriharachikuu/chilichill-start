@@ -7,6 +7,7 @@ import { prisma } from '../src/prisma';
 import { broadcastQQBotMessage, resetQQBotStateForTests } from '../src/services/qq-bot/client';
 import { saveStoredQQBotSettings } from '../src/services/qq-bot/settings';
 import { buildSubmissionNotifyMessage } from '../src/services/qq-bot/notify';
+import { stopQQBotWS } from '../src/services/qq-bot/ws-client';
 
 // QQ 机器人提醒：
 // - 设置路由仅管理员可用，GET 时 AppSecret 脱敏为 __KEEP__，保存时哨兵值沿用现有密钥
@@ -54,23 +55,30 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await prisma.user.deleteMany({ where: { email: { in: [ADMIN_EMAIL, USER_EMAIL] } } });
+  // 清理启用状态的配置，避免后续测试文件 buildApp 时 WebSocket 误连真实网关
+  await prisma.systemSetting.deleteMany({ where: { key: 'qq-bot' } });
+  await prisma.botBoundGroup.deleteMany({});
   await app.close();
   await prisma.$disconnect();
 });
 
 beforeEach(async () => {
+  stopQQBotWS();
   await prisma.systemSetting.deleteMany({ where: { key: 'qq-bot' } });
+  await prisma.botBoundGroup.deleteMany({});
   resetQQBotStateForTests();
 });
 
 afterEach(() => {
+  // PUT 启用配置会触发 WS 重连：停掉连接与重连定时器，避免污染后续用例的 fetch mock
+  stopQQBotWS();
   vi.unstubAllGlobals();
 });
 
 function getQQBot(token: string) {
   return app.inject({
     method: 'GET',
-    url: '/api/admin/settings/qq-bot',
+    url: '/api/admin/qq-bot',
     headers: { cookie: `spaceport_token=${token}` },
   });
 }
@@ -78,7 +86,7 @@ function getQQBot(token: string) {
 function putQQBot(payload: unknown, token: string) {
   return app.inject({
     method: 'PUT',
-    url: '/api/admin/settings/qq-bot',
+    url: '/api/admin/qq-bot',
     headers: { cookie: `spaceport_token=${token}` },
     payload,
   });
@@ -87,7 +95,7 @@ function putQQBot(payload: unknown, token: string) {
 function postTest(token: string, payload?: unknown) {
   return app.inject({
     method: 'POST',
-    url: '/api/admin/settings/qq-bot/test',
+    url: '/api/admin/qq-bot/test',
     headers: { cookie: `spaceport_token=${token}` },
     payload,
   });
@@ -99,8 +107,9 @@ const EMPTY_ITEM = {
   groupOpenId: null,
   channelId: null,
   enabled: false,
-  notify: { submission: true, report: true, dailyReport: true },
+  notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
   dailyReportTime: '10:00',
+  siteBaseUrl: '',
 };
 
 function jsonRes(data: unknown, opts: { ok?: boolean; status?: number; statusText?: string } = {}) {
@@ -114,7 +123,7 @@ function jsonRes(data: unknown, opts: { ok?: boolean; status?: number; statusTex
 
 describe('QQ 机器人设置路由', () => {
   it('未登录读取返回 401', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/admin/settings/qq-bot' });
+    const res = await app.inject({ method: 'GET', url: '/api/admin/qq-bot' });
     expect(res.statusCode).toBe(401);
   });
 
@@ -132,6 +141,8 @@ describe('QQ 机器人设置路由', () => {
   });
 
   it('管理员保存后 AppSecret 脱敏下发，群/频道目标与开关保留', async () => {
+    // PUT 启用会触发 WS 重连：stub fetch 让网关拉取快速失败，不访问真实网络
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes({})));
     const put = await putQQBot(
       {
         appId: '102000001',
@@ -141,6 +152,7 @@ describe('QQ 机器人设置路由', () => {
         enabled: true,
         notify: { submission: true, report: false, dailyReport: true },
         dailyReportTime: '09:30',
+        siteBaseUrl: 'https://space.example.com',
       },
       adminToken,
     );
@@ -151,8 +163,9 @@ describe('QQ 机器人设置路由', () => {
       groupOpenId: 'GROUP-OPEN-ID',
       channelId: null,
       enabled: true,
-      notify: { submission: true, report: false, dailyReport: true },
+      notify: { submission: true, report: false, dailyReport: true, newGroup: true, newSite: true },
       dailyReportTime: '09:30',
+      siteBaseUrl: 'https://space.example.com',
     };
     expect(put.json().item).toEqual(savedItem);
 
@@ -195,6 +208,45 @@ describe('QQ 机器人设置路由', () => {
     expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
   });
 
+  it('仅有未勾选上新推送的捕获群时启用仍返回 400', async () => {
+    await prisma.botBoundGroup.create({ data: { groupOpenId: 'G-UNSELECTED' } });
+    const res = await putQQBot(
+      { appId: '102000001', appSecret: 'c'.repeat(64), enabled: true },
+      adminToken,
+    );
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+  });
+
+  it('已勾选上新推送的粉丝群可满足启用校验（无需群/频道目标）', async () => {
+    await prisma.botBoundGroup.create({
+      data: { groupOpenId: 'G-FAN-ENABLE', fanPushEnabled: true },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes({})));
+    const res = await putQQBot(
+      { appId: '102000001', appSecret: 'c'.repeat(64), enabled: true },
+      adminToken,
+    );
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().item).toMatchObject({ enabled: true, groupOpenId: null, channelId: null });
+  });
+
+  it('siteBaseUrl 非法 URL 返回 400，空串表示未配置', async () => {
+    const bad = await putQQBot(
+      { appId: '102000001', appSecret: 'e'.repeat(64), enabled: false, siteBaseUrl: 'not-a-url' },
+      adminToken,
+    );
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+
+    const ok = await putQQBot(
+      { appId: '102000001', appSecret: 'e'.repeat(64), groupOpenId: 'GID', enabled: false, siteBaseUrl: '' },
+      adminToken,
+    );
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.json().item.siteBaseUrl).toBe('');
+  });
+
   it('日报时间格式非法返回 400', async () => {
     const res = await putQQBot(
       {
@@ -227,8 +279,9 @@ describe('QQ 机器人设置路由', () => {
       groupOpenId: 'GID-TEST',
       channelId: null,
       enabled: true,
-      notify: { submission: true, report: true, dailyReport: true },
+      notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
       dailyReportTime: '10:00',
+      siteBaseUrl: '',
     });
 
     async function sendContentOf(type: string): Promise<string> {
@@ -271,8 +324,9 @@ describe('QQ 机器人设置路由', () => {
       groupOpenId: 'GID-TEST',
       channelId: null,
       enabled: true,
-      notify: { submission: true, report: true, dailyReport: true },
+      notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
       dailyReportTime: '10:00',
+      siteBaseUrl: '',
     });
 
     const fetchMock = vi
@@ -291,6 +345,69 @@ describe('QQ 机器人设置路由', () => {
     expect(bad.statusCode).toBe(400);
     expect(bad.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
   });
+
+  it('newGroup/newSite 测试推送走粉丝群通道（仅勾选群）', async () => {
+    await saveStoredQQBotSettings({
+      appId: '102000001',
+      appSecret: 'secret-abc',
+      groupOpenId: 'GID-TEST',
+      channelId: null,
+      enabled: true,
+      notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
+      dailyReportTime: '10:00',
+      siteBaseUrl: 'https://space.example.com',
+    });
+    await prisma.botBoundGroup.create({
+      data: { groupOpenId: 'G-FAN-TEST', name: '粉丝测试群', fanPushEnabled: true },
+    });
+    await prisma.botBoundGroup.create({ data: { groupOpenId: 'G-OFF-TEST' } });
+
+    async function sendContentOf(type: string): Promise<string> {
+      const fetchMock = vi.fn(async (input: unknown) =>
+        String(input).endsWith('/app/getAppAccessToken')
+          ? jsonRes({ access_token: 'tok-1', expires_in: '7200' })
+          : jsonRes({ id: 'msg-1' }),
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const res = await postTest(adminToken, { type });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().ok).toBe(true);
+      const messageCalls = fetchMock.mock.calls.filter((call) => String(call[0]).includes('/messages'));
+      expect(messageCalls, '应只向勾选的粉丝群发送一条消息').toHaveLength(1);
+      expect(String(messageCalls[0]![0])).toBe('https://api.bot.qq.com/v2/groups/G-FAN-TEST/messages');
+      return (JSON.parse(String(messageCalls[0]![1]!.body)) as { content: string }).content;
+    }
+
+    const newGroup = await sendContentOf('newGroup');
+    expect(newGroup).toContain('新粉丝群上架：示例粉丝群');
+    expect(newGroup).toContain('群号：123456789');
+    expect(newGroup).toContain('空间站详情：https://space.example.com/groups/demo');
+
+    const newSite = await sendContentOf('newSite');
+    expect(newSite).toContain('新站点收录：示例站点');
+    expect(newSite).toContain('站点链接：https://example.com');
+    expect(newSite).toContain('空间站页面：https://space.example.com/sites');
+  });
+
+  it('newGroup 测试推送未勾选任何粉丝群时返回失败原因且不发请求', async () => {
+    await saveStoredQQBotSettings({
+      appId: '102000001',
+      appSecret: 'secret-abc',
+      groupOpenId: 'GID-TEST',
+      channelId: null,
+      enabled: true,
+      notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
+      dailyReportTime: '10:00',
+      siteBaseUrl: '',
+    });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await postTest(adminToken, { type: 'newGroup' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().ok).toBe(false);
+    expect(res.json().error).toContain('勾选');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('QQ 机器人客户端（api-v2）', () => {
@@ -307,8 +424,9 @@ describe('QQ 机器人客户端（api-v2）', () => {
       groupOpenId: 'GID-1',
       channelId: null,
       enabled: true,
-      notify: { submission: true, report: true, dailyReport: true },
+      notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
       dailyReportTime: '10:00',
+      siteBaseUrl: '',
     });
 
     const result = await broadcastQQBotMessage('测试消息内容');
@@ -340,8 +458,9 @@ describe('QQ 机器人客户端（api-v2）', () => {
       groupOpenId: 'GID-1',
       channelId: 'CH-1',
       enabled: true,
-      notify: { submission: true, report: true, dailyReport: true },
+      notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
       dailyReportTime: '10:00',
+      siteBaseUrl: '',
     });
 
     const result = await broadcastQQBotMessage('测试消息内容');
@@ -365,8 +484,9 @@ describe('QQ 机器人客户端（api-v2）', () => {
       groupOpenId: 'GID-1',
       channelId: null,
       enabled: true,
-      notify: { submission: true, report: true, dailyReport: true },
+      notify: { submission: true, report: true, dailyReport: true, newGroup: true, newSite: true },
       dailyReportTime: '10:00',
+      siteBaseUrl: '',
     });
 
     const result = await broadcastQQBotMessage('测试消息内容');

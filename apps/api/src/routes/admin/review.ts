@@ -11,6 +11,12 @@ import type { AuthUser } from '../../plugins/auth';
 import { requireUser } from '../../plugins/auth';
 import { prisma } from '../../prisma';
 import { cleanupRejectedSubmissionFiles } from '../../services/submission-cleanup';
+import {
+  notifyNewGroupInBackground,
+  notifyNewGroupsBatchInBackground,
+  notifyNewSiteInBackground,
+  notifyNewSitesBatchInBackground,
+} from '../../services/qq-bot/notify';
 
 const reviewQuerySchema = z.object({
   status: optionalEnumQuery(SUBMISSION_STATUSES),
@@ -59,7 +65,7 @@ async function approveOne(
   id: string,
   user: AuthUser,
   payloadOverride?: Record<string, unknown>,
-): Promise<string> {
+): Promise<{ targetId: string; entityType: string; mode: string }> {
   return prisma.$transaction(async (tx) => {
     const submission = await tx.submission.findUnique({ where: { id } });
     if (!submission) {
@@ -116,7 +122,7 @@ async function approveOne(
       tx,
     );
 
-    return applied.targetId;
+    return { targetId: applied.targetId, entityType: submission.entityType, mode: submission.mode };
   });
 }
 
@@ -179,6 +185,92 @@ async function loadSubmissionDetail(id: string) {
   return { item: serializeSubmission(submission, target, submission.submitter), target };
 }
 
+/** 单条审核通过后触发上新推送（仅 CREATE 的新粉丝群/新站点）；fire-and-forget，不阻塞响应 */
+function notifyApprovedCreateInBackground(
+  entityType: string,
+  mode: string,
+  targetId: string,
+  log: FastifyInstance['log'],
+): void {
+  if (mode !== 'CREATE' || (entityType !== 'GROUP' && entityType !== 'SITE')) {
+    return;
+  }
+  void (async () => {
+    try {
+      if (entityType === 'GROUP') {
+        const group = await prisma.group.findUnique({ where: { id: targetId } });
+        if (group) {
+          notifyNewGroupInBackground(
+            {
+              id: group.id,
+              name: group.name,
+              platform: group.platform,
+              type: group.type,
+              description: group.description,
+              groupNumber: group.groupNumber,
+              joinUrl: group.joinUrl,
+              qrcodeUrl: group.qrcodeUrl,
+            },
+            log,
+          );
+        }
+      } else {
+        const site = await prisma.site.findUnique({ where: { id: targetId } });
+        if (site) {
+          notifyNewSiteInBackground(
+            { id: site.id, title: site.title, description: site.description, url: site.url },
+            log,
+          );
+        }
+      }
+    } catch (error) {
+      log.error({ event: 'fan-push.notify', error: String(error) }, '上新推送触发异常');
+    }
+  })();
+}
+
+/** 批量审核通过的新粉丝群/新站点聚合为一条推送（省群主动消息频控）；fire-and-forget */
+function notifyBatchApprovedInBackground(
+  approved: { targetId: string; entityType: string; mode: string }[],
+  log: FastifyInstance['log'],
+): void {
+  const creates = approved.filter((item) => item.mode === 'CREATE');
+  const groupIds = creates.filter((item) => item.entityType === 'GROUP').map((item) => item.targetId);
+  const siteIds = creates.filter((item) => item.entityType === 'SITE').map((item) => item.targetId);
+  if (groupIds.length === 0 && siteIds.length === 0) {
+    return;
+  }
+  void (async () => {
+    try {
+      if (groupIds.length > 0) {
+        const groups = await prisma.group.findMany({ where: { id: { in: groupIds } } });
+        notifyNewGroupsBatchInBackground(
+          groups.map((group) => ({
+            id: group.id,
+            name: group.name,
+            platform: group.platform,
+            type: group.type,
+            description: group.description,
+            groupNumber: group.groupNumber,
+            joinUrl: group.joinUrl,
+            qrcodeUrl: group.qrcodeUrl,
+          })),
+          log,
+        );
+      }
+      if (siteIds.length > 0) {
+        const sites = await prisma.site.findMany({ where: { id: { in: siteIds } } });
+        notifyNewSitesBatchInBackground(
+          sites.map((site) => ({ id: site.id, title: site.title, description: site.description, url: site.url })),
+          log,
+        );
+      }
+    } catch (error) {
+      log.error({ event: 'fan-push.notify', error: String(error) }, '批量上新推送触发异常');
+    }
+  })();
+}
+
 export function adminReviewRoutes(app: FastifyInstance) {
   app.get('/api/admin/submissions', { preHandler: [app.requireReviewer] }, async (request) => {
     const query = reviewQuerySchema.parse(request.query ?? {});
@@ -237,7 +329,9 @@ export function adminReviewRoutes(app: FastifyInstance) {
       const body = approveSchema.parse(request.body ?? {});
       const id = request.params.id;
 
-      const targetId = await approveOne(id, user, body.payloadOverride);
+      const approved = await approveOne(id, user, body.payloadOverride);
+      notifyApprovedCreateInBackground(approved.entityType, approved.mode, approved.targetId, request.log);
+      const targetId = approved.targetId;
       const detail = await loadSubmissionDetail(id);
       return { ...detail, targetId };
     },
@@ -265,10 +359,13 @@ export function adminReviewRoutes(app: FastifyInstance) {
     const ids = [...new Set(body.ids)];
 
     const result: BatchResult = { succeeded: [], failed: [] };
+    const approvedCreates: { targetId: string; entityType: string; mode: string }[] = [];
     for (const id of ids) {
       try {
         if (body.action === 'approve') {
-          const targetId = await approveOne(id, user);
+          const approved = await approveOne(id, user);
+          approvedCreates.push(approved);
+          const targetId = approved.targetId;
           result.succeeded.push({ id, targetId });
         } else {
           await rejectOne(id, user, body.reviewNote ?? '', request.log);
@@ -282,6 +379,7 @@ export function adminReviewRoutes(app: FastifyInstance) {
       }
     }
 
+    notifyBatchApprovedInBackground(approvedCreates, request.log);
     return result;
   });
 }

@@ -266,6 +266,106 @@ export async function sendQQBotChannelMessage(channelId: string, content: string
   }
 }
 
+/** 供 WebSocket 客户端复用 token 缓存；未配置时抛错 */
+export async function getQQBotAccessToken(): Promise<string> {
+  const settings = await getStoredQQBotSettings();
+  if (!isConfigured(settings)) {
+    throw new Error('QQ 机器人未配置 AppID/AppSecret');
+  }
+  return fetchAccessToken(settings);
+}
+
+export interface QQBotGatewayResult {
+  ok: boolean;
+  url?: string;
+  error?: string;
+}
+
+/** WebSocket 接入点（GET /gateway），返回 wss 地址 */
+export async function fetchQQBotGatewayUrl(): Promise<QQBotGatewayResult> {
+  try {
+    const token = await getQQBotAccessToken();
+    const body = await getOpenApi('/gateway', token);
+    const data = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    if (typeof data.url !== 'string' || !data.url) {
+      return { ok: false, error: 'QQ 平台响应缺少 WebSocket 接入地址' };
+    }
+    return { ok: true, url: data.url };
+  } catch (error) {
+    return { ok: false, error: errorMessageOf(error) };
+  }
+}
+
+export interface QQBotMediaUploadResult {
+  ok: boolean;
+  fileInfo?: string;
+  error?: string;
+}
+
+/**
+ * 上传群图片素材（POST /v2/groups/{id}/files，file_type 1）。
+ * 素材按群隔离且有有效期，每次推送即时上传；url 与 file_data(base64) 二选一。
+ */
+export async function uploadQQBotGroupImage(
+  groupOpenId: string,
+  source: { url: string } | { fileData: string },
+): Promise<QQBotMediaUploadResult> {
+  try {
+    const token = await getQQBotAccessToken();
+    const payload: Record<string, unknown> = { file_type: 1, srv_send_msg: false };
+    if ('url' in source) {
+      payload.url = source.url;
+    } else {
+      payload.file_data = source.fileData;
+    }
+    const data = await postOpenApi(`/v2/groups/${encodeURIComponent(groupOpenId)}/files`, payload, token);
+    if (typeof data.file_info !== 'string' || !data.file_info) {
+      return { ok: false, error: 'QQ 平台响应缺少 file_info' };
+    }
+    return { ok: true, fileInfo: data.file_info };
+  } catch (error) {
+    return { ok: false, error: errorMessageOf(error) };
+  }
+}
+
+/** 主动发送群富媒体消息（msg_type 7，文本 + 图片合一，节省主动消息频控额度） */
+export async function sendQQBotGroupRichMessage(
+  groupOpenId: string,
+  content: string,
+  fileInfo: string,
+): Promise<QQBotSendResult> {
+  try {
+    const token = await getQQBotAccessToken();
+    const data = await postOpenApi(
+      `/v2/groups/${encodeURIComponent(groupOpenId)}/messages`,
+      { content, msg_type: 7, media: { file_info: fileInfo }, msg_seq: 1 },
+      token,
+    );
+    return { ok: true, messageId: typeof data.id === 'string' ? data.id : undefined };
+  } catch (error) {
+    return toResult(error);
+  }
+}
+
+/** 被动回复群消息（携带触发事件的 msg_id，不占主动消息频控额度） */
+export async function sendQQBotGroupPassiveReply(
+  groupOpenId: string,
+  msgId: string,
+  content: string,
+): Promise<QQBotSendResult> {
+  try {
+    const token = await getQQBotAccessToken();
+    const data = await postOpenApi(
+      `/v2/groups/${encodeURIComponent(groupOpenId)}/messages`,
+      { content, msg_type: 0, msg_id: msgId, msg_seq: 1 },
+      token,
+    );
+    return { ok: true, messageId: typeof data.id === 'string' ? data.id : undefined };
+  } catch (error) {
+    return toResult(error);
+  }
+}
+
 export interface QQBotBroadcastResult {
   ok: boolean;
   sent: string[];

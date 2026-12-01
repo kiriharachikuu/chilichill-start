@@ -22,6 +22,7 @@ import { adminPenaltyRoutes } from './routes/admin/penalties';
 import { adminOAuthAppsRoutes } from './routes/admin/oauth-apps';
 import { adminBadgeRoutes } from './routes/admin/badges';
 import { adminSettingsRoutes } from './routes/admin/settings';
+import { adminQQBotRoutes } from './routes/admin/qq-bot';
 import { adminActivitiesRoutes } from './routes/admin/activities';
 import { adminGalleryRoutes } from './routes/admin/gallery';
 import { authRoutes } from './routes/auth';
@@ -42,6 +43,7 @@ import { uploadRoutes } from './routes/uploads';
 import { userRoutes } from './routes/users';
 import { qqBotWebhookRoutes } from './routes/qq-bot-webhook';
 import { rescheduleQQBotDailyReport, stopQQBotDailyReport } from './services/qq-bot/scheduler';
+import { startQQBotWS, stopQQBotWS } from './services/qq-bot/ws-client';
 import { setMailConfigProvider } from './services/mail/mailer';
 import { getStoredMailSettings } from './services/mail/settings';
 
@@ -135,6 +137,7 @@ export async function buildApp() {
   adminCommentReportRoutes(app);
   adminPenaltyRoutes(app);
   adminSettingsRoutes(app);
+  adminQQBotRoutes(app);
   adminOAuthAppsRoutes(app);
   adminBadgeRoutes(app);
   publicPenaltyRoutes(app);
@@ -146,6 +149,12 @@ export async function buildApp() {
     app.log.error({ err: error }, 'QQ 机器人日报调度注册失败');
   }
   app.addHook('onClose', stopQQBotDailyReport);
+
+  // QQ 群事件 WebSocket：实时捕获机器人所在群 openid（未配置/未启用时内部自动跳过）
+  startQQBotWS(app.log);
+  app.addHook('onClose', () => {
+    stopQQBotWS();
+  });
 
   return app;
 }

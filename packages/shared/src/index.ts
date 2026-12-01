@@ -1181,6 +1181,10 @@ export interface QQBotNotifySettings {
   submission: boolean; // 投稿提醒（新增/修改投稿）
   report: boolean; // 评论举报提醒
   dailyReport: boolean; // 每日数据日报
+  /** 新粉丝群上架推送（发到勾选的粉丝群） */
+  newGroup: boolean;
+  /** 新站点收录推送（发到勾选的粉丝群） */
+  newSite: boolean;
 }
 
 // QQ 机器人提醒设置（投稿/举报等审核事件通过 QQ 官方机器人推送提醒；AppSecret 读取时脱敏）
@@ -1192,6 +1196,8 @@ export interface QQBotSettings {
   enabled: boolean;
   notify: QQBotNotifySettings;
   dailyReportTime: string; // 每日日报发送时间 HH:mm（Asia/Shanghai）
+  /** 站点公网地址（推送中的空间站页面链接与相对路径二维码补全；空串表示不带链接） */
+  siteBaseUrl: string;
 }
 
 export const QQ_BOT_SECRET_KEEP = '__KEEP__';
@@ -1200,13 +1206,15 @@ export const QQ_BOT_DEFAULT_NOTIFY: QQBotNotifySettings = {
   submission: true,
   report: true,
   dailyReport: true,
+  newGroup: true,
+  newSite: true,
 };
 
 // HH:mm 格式（小时 00-23，分钟 00-59）
 export const QQ_BOT_DAILY_REPORT_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // 测试推送类型：general 为基础连通性测试，其余发送对应类型的真实文案（日报为当前真实统计数据）
-export type QQBotTestType = 'general' | 'submission' | 'report' | 'daily';
+export type QQBotTestType = 'general' | 'submission' | 'report' | 'daily' | 'newGroup' | 'newSite';
 
 export const qqBotSettingsSchema = z.object({
   appId: z.string().trim().min(1, 'AppID 不能为空').max(64, 'AppID 过长'),
@@ -1221,15 +1229,20 @@ export const qqBotSettingsSchema = z.object({
   enabled: z.boolean({ error: '请选择是否启用 QQ 机器人提醒' }),
   notify: z
     .object({
-      submission: z.boolean(),
-      report: z.boolean(),
-      dailyReport: z.boolean(),
+      submission: z.boolean().default(QQ_BOT_DEFAULT_NOTIFY.submission),
+      report: z.boolean().default(QQ_BOT_DEFAULT_NOTIFY.report),
+      dailyReport: z.boolean().default(QQ_BOT_DEFAULT_NOTIFY.dailyReport),
+      newGroup: z.boolean().default(QQ_BOT_DEFAULT_NOTIFY.newGroup),
+      newSite: z.boolean().default(QQ_BOT_DEFAULT_NOTIFY.newSite),
     })
     .default(QQ_BOT_DEFAULT_NOTIFY),
   dailyReportTime: z
     .string()
     .regex(QQ_BOT_DAILY_REPORT_TIME_PATTERN, '日报时间格式应为 HH:mm')
     .default(QQ_BOT_DEFAULT_DAILY_REPORT_TIME),
+  siteBaseUrl: z
+    .union([z.literal(''), z.string().trim().url('站点地址需为完整 URL，如 https://example.com')])
+    .default(''),
 });
 
 // 后台操作审计日志（用户组调整等敏感操作）

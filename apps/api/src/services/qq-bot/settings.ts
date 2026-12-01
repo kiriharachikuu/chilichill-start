@@ -19,6 +19,7 @@ export interface StoredQQBotSettings {
   enabled: boolean;
   notify: QQBotNotifySettings;
   dailyReportTime: string;
+  siteBaseUrl: string;
 }
 
 function emptySettings(): StoredQQBotSettings {
@@ -30,6 +31,7 @@ function emptySettings(): StoredQQBotSettings {
     enabled: false,
     notify: { ...QQ_BOT_DEFAULT_NOTIFY },
     dailyReportTime: QQ_BOT_DEFAULT_DAILY_REPORT_TIME,
+    siteBaseUrl: '',
   };
 }
 
@@ -43,6 +45,8 @@ function normalizeNotify(value: unknown): QQBotNotifySettings {
     submission: raw.submission !== false,
     report: raw.report !== false,
     dailyReport: raw.dailyReport !== false,
+    newGroup: raw.newGroup !== false,
+    newSite: raw.newSite !== false,
   };
 }
 
@@ -69,6 +73,7 @@ function parseStoredSettings(value: string | null): StoredQQBotSettings {
       enabled: parsed.enabled === true,
       notify: normalizeNotify(parsed.notify),
       dailyReportTime: normalizeDailyReportTime(parsed.dailyReportTime),
+      siteBaseUrl: typeof parsed.siteBaseUrl === 'string' ? parsed.siteBaseUrl.trim() : '',
     };
   } catch {
     return emptySettings();
@@ -112,5 +117,6 @@ export async function saveStoredQQBotSettings(settings: StoredQQBotSettings): Pr
     enabled: settings.enabled,
     notify: settings.notify,
     dailyReportTime: settings.dailyReportTime,
+    siteBaseUrl: settings.siteBaseUrl,
   };
 }

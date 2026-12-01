@@ -93,6 +93,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await prisma.user.deleteMany({ where: { email: { in: [ADMIN_EMAIL, USER_EMAIL] } } });
   await prisma.botBoundGroup.deleteMany({});
+  await prisma.systemSetting.deleteMany({ where: { key: 'qq-bot' } });
   await app.close();
   await prisma.$disconnect();
 });
@@ -248,7 +249,12 @@ describe('webhook 群事件处理', () => {
     expect(res.statusCode, res.body).toBe(200);
     const rows = await prisma.botBoundGroup.findMany();
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ groupOpenId: 'G-ADD-1', name: null, source: 'GROUP_ADD_ROBOT' });
+    expect(rows[0]).toMatchObject({
+      groupOpenId: 'G-ADD-1',
+      name: null,
+      source: 'GROUP_ADD_ROBOT',
+      fanPushEnabled: false,
+    });
   });
 
   it('群信息接口成功时补全群名', async () => {
@@ -291,6 +297,51 @@ describe('webhook 群事件处理', () => {
     expect(vi.mocked(fetch).mock.calls).toHaveLength(0);
   });
 
+  it('首次 GROUP_AT_MESSAGE_CREATE 捕获入库并被动回复确认（带 msg_id）', async () => {
+    await saveDispatchSecret();
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.endsWith('/app/getAppAccessToken')) {
+        return jsonRes({ access_token: 'tok-1', expires_in: '7200' });
+      }
+      if (url.endsWith('/info')) {
+        return jsonRes({ group_openid: 'G-FIRST-1', group_name: '首次捕获群' });
+      }
+      return jsonRes({ id: 'reply-msg-1' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await dispatchEvent({
+      type: 'GROUP_AT_MESSAGE_CREATE',
+      d: { id: 'msgid-first-1', group_openid: 'G-FIRST-1', content: 'hello' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const row = await prisma.botBoundGroup.findUnique({ where: { groupOpenId: 'G-FIRST-1' } });
+    expect(row).toMatchObject({
+      groupOpenId: 'G-FIRST-1',
+      name: '首次捕获群',
+      source: 'GROUP_AT_MESSAGE_CREATE',
+      fanPushEnabled: false,
+    });
+
+    const replyCall = fetchMock.mock.calls.find((call) => String(call[0]).includes('/messages'));
+    expect(replyCall, '首次捕获应被动回复确认').toBeDefined();
+    expect(String(replyCall![0])).toBe('https://api.bot.qq.com/v2/groups/G-FIRST-1/messages');
+    expect(JSON.parse(String(replyCall![1]!.body))).toMatchObject({
+      msg_type: 0,
+      msg_id: 'msgid-first-1',
+      content: expect.stringContaining('已接入'),
+    });
+
+    // 再次 @ 同一群：已捕获，不再重复回复
+    const again = await dispatchEvent({
+      type: 'GROUP_AT_MESSAGE_CREATE',
+      d: { id: 'msgid-first-2', group_openid: 'G-FIRST-1', content: 'hello again' },
+    });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes('/messages'))).toHaveLength(1);
+  });
+
   it('GROUP_DEL_ROBOT 删除捕获记录，未知事件忽略', async () => {
     await saveDispatchSecret();
     await prisma.botBoundGroup.create({
@@ -320,24 +371,121 @@ describe('后台推送目标列表', () => {
       data: { groupOpenId: 'G-NEW', name: '新群', lastSeenAt: new Date(base.getTime() + 60_000) },
     });
 
-    const unauthorized = await app.inject({ method: 'GET', url: '/api/admin/settings/qq-bot/groups' });
+    const unauthorized = await app.inject({ method: 'GET', url: '/api/admin/qq-bot/groups' });
     expect(unauthorized.statusCode).toBe(401);
 
     const forbidden = await app.inject({
       method: 'GET',
-      url: '/api/admin/settings/qq-bot/groups',
+      url: '/api/admin/qq-bot/groups',
       headers: { cookie: `spaceport_token=${userToken}` },
     });
     expect(forbidden.statusCode).toBe(403);
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/admin/settings/qq-bot/groups',
+      url: '/api/admin/qq-bot/groups',
       headers: { cookie: `spaceport_token=${adminToken}` },
     });
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json().items).toHaveLength(2);
     expect(res.json().items.map((item: { groupOpenId: string }) => item.groupOpenId)).toEqual(['G-NEW', 'G-OLD']);
+    expect(res.json().items[0]).toMatchObject({ fanPushEnabled: false });
+  });
+
+  it('PATCH 勾选/取消粉丝推送；未捕获的群返回 404', async () => {
+    await prisma.botBoundGroup.create({ data: { groupOpenId: 'G-PATCH-1', name: '待勾选群' } });
+
+    const on = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/qq-bot/groups/G-PATCH-1',
+      headers: { cookie: `spaceport_token=${adminToken}` },
+      payload: { fanPushEnabled: true },
+    });
+    expect(on.statusCode, on.body).toBe(200);
+    expect(on.json().item).toMatchObject({ groupOpenId: 'G-PATCH-1', fanPushEnabled: true });
+    expect(
+      (await prisma.botBoundGroup.findUnique({ where: { groupOpenId: 'G-PATCH-1' } }))!.fanPushEnabled,
+    ).toBe(true);
+
+    const off = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/qq-bot/groups/G-PATCH-1',
+      headers: { cookie: `spaceport_token=${adminToken}` },
+      payload: { fanPushEnabled: false },
+    });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(off.json().item.fanPushEnabled).toBe(false);
+
+    const missing = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/qq-bot/groups/G-NOT-CAPTURED',
+      headers: { cookie: `spaceport_token=${adminToken}` },
+      payload: { fanPushEnabled: true },
+    });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+
+    const forbidden = await app.inject({
+      method: 'PATCH',
+      url: '/api/admin/qq-bot/groups/G-PATCH-1',
+      headers: { cookie: `spaceport_token=${userToken}` },
+      payload: { fanPushEnabled: true },
+    });
+    expect(forbidden.statusCode).toBe(403);
+  });
+
+  it('POST 手动录入群（source=MANUAL），已有群仅更新名称不改勾选', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/admin/qq-bot/groups',
+      headers: { cookie: `spaceport_token=${adminToken}` },
+      payload: { groupOpenId: 'G-MANUAL-1', name: '手动录入群' },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json().item).toMatchObject({
+      groupOpenId: 'G-MANUAL-1',
+      name: '手动录入群',
+      source: 'MANUAL',
+      fanPushEnabled: false,
+    });
+
+    // 已捕获且已勾选的群：手动录入只补名称，不覆盖来源与勾选
+    await prisma.botBoundGroup.create({
+      data: { groupOpenId: 'G-KEEP-1', name: '旧名', source: 'GROUP_ADD_ROBOT', fanPushEnabled: true },
+    });
+    const updated = await app.inject({
+      method: 'POST',
+      url: '/api/admin/qq-bot/groups',
+      headers: { cookie: `spaceport_token=${adminToken}` },
+      payload: { groupOpenId: 'G-KEEP-1', name: '新名' },
+    });
+    expect(updated.statusCode, updated.body).toBe(200);
+    expect(updated.json().item).toMatchObject({
+      groupOpenId: 'G-KEEP-1',
+      name: '新名',
+      source: 'GROUP_ADD_ROBOT',
+      fanPushEnabled: true,
+    });
+
+    const bad = await app.inject({
+      method: 'POST',
+      url: '/api/admin/qq-bot/groups',
+      headers: { cookie: `spaceport_token=${adminToken}` },
+      payload: { groupOpenId: '  ' },
+    });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('DELETE 删除群记录', async () => {
+    await prisma.botBoundGroup.create({ data: { groupOpenId: 'G-DELETE-1' } });
+    const res = await app.inject({
+      method: 'DELETE',
+      url: '/api/admin/qq-bot/groups/G-DELETE-1',
+      headers: { cookie: `spaceport_token=${adminToken}` },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual({ ok: true });
+    expect(await prisma.botBoundGroup.count({ where: { groupOpenId: 'G-DELETE-1' } })).toBe(0);
   });
 
   it('频道列表走开放平台 /users/@me/guilds，未配置时返回失败原因', async () => {
@@ -345,7 +493,7 @@ describe('后台推送目标列表', () => {
     vi.stubGlobal('fetch', fetchMock);
     const empty = await app.inject({
       method: 'GET',
-      url: '/api/admin/settings/qq-bot/guilds',
+      url: '/api/admin/qq-bot/guilds',
       headers: { cookie: `spaceport_token=${adminToken}` },
     });
     expect(empty.statusCode).toBe(200);
@@ -368,7 +516,7 @@ describe('后台推送目标列表', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/admin/settings/qq-bot/guilds',
+      url: '/api/admin/qq-bot/guilds',
       headers: { cookie: `spaceport_token=${adminToken}` },
     });
     expect(res.statusCode, res.body).toBe(200);
@@ -398,7 +546,7 @@ describe('后台推送目标列表', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/api/admin/settings/qq-bot/guilds/G1/channels',
+      url: '/api/admin/qq-bot/guilds/G1/channels',
       headers: { cookie: `spaceport_token=${adminToken}` },
     });
     expect(res.statusCode, res.body).toBe(200);
