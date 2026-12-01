@@ -21,7 +21,7 @@ import {
   saveStoredQQBotSettings,
   type StoredQQBotSettings,
 } from '../../services/qq-bot/settings';
-import { restartQQBotWS } from '../../services/qq-bot/ws-client';
+import { getQQBotWSStatus, restartQQBotWS } from '../../services/qq-bot/ws-client';
 
 // 对外输出时用哨兵值替换 AppSecret 明文，前端保存时原样带回表示「保留现有值」
 function maskQQBotSettings(stored: StoredQQBotSettings): QQBotSettings {
@@ -173,6 +173,12 @@ export function adminQQBotRoutes(app: FastifyInstance) {
   app.get('/api/admin/qq-bot/guilds/:guildId/channels', { preHandler: [app.requireAdmin] }, async (request) => {
     const { guildId } = request.params as { guildId: string };
     return fetchQQBotGuildChannels(guildId);
+  });
+
+  // WebSocket 连接诊断：排查「拉群后捕获不到群 OpenID」（未启用/鉴权失败/平台未下发事件）
+  app.get('/api/admin/qq-bot/ws-status', { preHandler: [app.requireAdmin] }, async () => {
+    const settings = await getStoredQQBotSettings();
+    return { enabled: settings.enabled, ...getQQBotWSStatus() };
   });
 
   // 已捕获的群列表（WebSocket/webhook 事件自动记录 + 手动录入），供管理目标下拉与粉丝推送勾选

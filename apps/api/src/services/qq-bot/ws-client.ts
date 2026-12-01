@@ -31,6 +31,40 @@ let connecting = false;
 let logger: FastifyBaseLogger | null = null;
 let lastSeq: number | null = null;
 let reconnectDelay = RECONNECT_BASE_MS;
+// 诊断状态：供后台查看连接/鉴权/事件接收情况
+let readyAt: number | null = null;
+let lastEventType: string | null = null;
+let lastEventAt: number | null = null;
+let lastError: string | null = null;
+let lastErrorAt: number | null = null;
+
+function recordError(reason: string): void {
+  lastError = reason.slice(0, 300);
+  lastErrorAt = Date.now();
+}
+
+export interface QQBotWSStatus {
+  running: boolean;
+  connected: boolean;
+  readyAt: string | null;
+  lastEventType: string | null;
+  lastEventAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+}
+
+/** 当前 WS 连接诊断状态（后台展示用） */
+export function getQQBotWSStatus(): QQBotWSStatus {
+  return {
+    running,
+    connected: socket !== null && socket.readyState === WebSocket.OPEN,
+    readyAt: readyAt ? new Date(readyAt).toISOString() : null,
+    lastEventType,
+    lastEventAt: lastEventAt ? new Date(lastEventAt).toISOString() : null,
+    lastError,
+    lastErrorAt: lastErrorAt ? new Date(lastErrorAt).toISOString() : null,
+  };
+}
 
 function clearTimers(): void {
   if (heartbeatTimer) {
@@ -48,6 +82,10 @@ function scheduleReconnect(reason: string): void {
     return;
   }
   const delay = reconnectDelay;
+  // 通用「连接已关闭」不覆盖更具体的错误（如 op9 会话失效、取 token 失败）
+  if (reason !== '连接已关闭' || !lastError) {
+    recordError(reason);
+  }
   reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
   logger?.warn({ event: 'qq-bot.ws.reconnect', reason, delayMs: delay }, 'QQ 机器人 WebSocket 将重连');
   reconnectTimer = setTimeout(() => {
@@ -98,10 +136,17 @@ function handlePayload(ws: WebSocket, token: string, raw: WebSocket.RawData): vo
       }
       if (payload.t === 'READY') {
         reconnectDelay = RECONNECT_BASE_MS;
+        readyAt = Date.now();
+        lastError = null;
+        lastErrorAt = null;
         const d = (payload.d ?? {}) as Record<string, unknown>;
         const user = (d.user ?? {}) as Record<string, unknown>;
         logger?.info({ event: 'qq-bot.ws.ready', username: user.username }, 'QQ 机器人 WebSocket 已就绪');
         break;
+      }
+      if (payload.t) {
+        lastEventType = payload.t;
+        lastEventAt = Date.now();
       }
       if (payload.t && logger) {
         const d = (payload.d ?? {}) as Record<string, unknown>;
@@ -122,6 +167,7 @@ function handlePayload(ws: WebSocket, token: string, raw: WebSocket.RawData): vo
     case 9:
       // Invalid Session：token 可能失效，清缓存后重连重新 Identify
       invalidateQQBotTokenCache();
+      recordError('会话失效（op9）：Identify 鉴权被拒，请检查 AppID/AppSecret 与事件订阅权限');
       logger?.warn({ event: 'qq-bot.ws.invalid-session' }, 'QQ 机器人 WebSocket 会话失效，清 token 缓存重连');
       ws.close();
       break;
@@ -139,6 +185,7 @@ async function connect(): Promise<void> {
     const settings = await getStoredQQBotSettings();
     if (!settings.enabled || !settings.appId || !settings.appSecret) {
       running = false;
+      recordError('机器人未启用或未配置 AppID/AppSecret，WebSocket 未启动');
       logger?.info({ event: 'qq-bot.ws.skip' }, 'QQ 机器人未启用或未配置，WebSocket 不启动');
       return;
     }
@@ -154,6 +201,7 @@ async function connect(): Promise<void> {
     socket = ws;
     ws.on('message', (raw) => handlePayload(ws, token, raw));
     ws.on('error', (error) => {
+      recordError(error instanceof Error ? error.message : String(error));
       logger?.warn({ event: 'qq-bot.ws.error', err: error }, 'QQ 机器人 WebSocket 连接错误');
     });
     ws.on('close', () => {
@@ -180,6 +228,11 @@ export function startQQBotWS(log: FastifyBaseLogger): void {
   running = true;
   lastSeq = null;
   reconnectDelay = RECONNECT_BASE_MS;
+  readyAt = null;
+  lastEventType = null;
+  lastEventAt = null;
+  lastError = null;
+  lastErrorAt = null;
   void connect();
 }
 

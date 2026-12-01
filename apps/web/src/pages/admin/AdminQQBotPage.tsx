@@ -92,6 +92,18 @@ const GROUP_SOURCE_LABELS: Record<string, string> = {
   MANUAL: '手动录入',
 };
 
+// WebSocket 连接诊断状态（排查拉群后捕获不到群 OpenID）
+interface QQBotWSStatus {
+  enabled: boolean;
+  running: boolean;
+  connected: boolean;
+  readyAt: string | null;
+  lastEventType: string | null;
+  lastEventAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+}
+
 interface QQBotGuildOption {
   id: string;
   name: string;
@@ -170,6 +182,17 @@ export default function AdminQQBotPage() {
     }
   }, []);
 
+  const [wsStatus, setWsStatus] = useState<QQBotWSStatus | null>(null);
+
+  const fetchWSStatus = useCallback(async () => {
+    try {
+      const res = await api.get<QQBotWSStatus>('/api/admin/qq-bot/ws-status');
+      setWsStatus(res);
+    } catch {
+      setWsStatus(null);
+    }
+  }, []);
+
   const fetchBoundGroups = useCallback(async () => {
     setGroupsLoading(true);
     setGroupsFailed(false);
@@ -186,7 +209,8 @@ export default function AdminQQBotPage() {
   useEffect(() => {
     void fetchSettings();
     void fetchBoundGroups();
-  }, [fetchSettings, fetchBoundGroups]);
+    void fetchWSStatus();
+  }, [fetchSettings, fetchBoundGroups, fetchWSStatus]);
 
   // 打开/关闭频道选择面板；打开时拉取机器人所在频道列表
   const toggleGuildPicker = useCallback(() => {
@@ -279,6 +303,7 @@ export default function AdminQQBotPage() {
       });
       toast.success('QQ 机器人设置已保存并生效');
       void fetchSettings();
+      void fetchWSStatus();
       return true;
     } catch (error) {
       toast.error(error instanceof ApiError ? error.message : '保存失败，请稍后再试');
@@ -371,6 +396,45 @@ export default function AdminQQBotPage() {
 
   const errorOf = (key: string) => errors[key];
 
+  // WebSocket 诊断条：区分未启用 / 未就绪（鉴权失败等）/ 已连接三种状态
+  const renderWSStatus = () => {
+    if (!wsStatus) return null;
+    const ready = wsStatus.running && wsStatus.connected && Boolean(wsStatus.readyAt);
+    const label = !wsStatus.enabled
+      ? '机器人未启用：开启总开关并保存后才会连接 WebSocket'
+      : ready
+        ? `WebSocket 已连接（${formatDateTime(wsStatus.readyAt!)} 鉴权通过）`
+        : wsStatus.running
+          ? 'WebSocket 未就绪：连接中或鉴权未通过'
+          : 'WebSocket 未启动';
+    const dot = ready ? 'bg-amber' : wsStatus.enabled ? 'bg-coral' : 'bg-muted';
+    return (
+      <div className="space-y-1 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs leading-relaxed text-muted">
+        <p className="flex items-center gap-2 font-bold text-ink">
+          <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
+          {label}
+        </p>
+        {wsStatus.lastEventAt ? (
+          <p>
+            最近收到事件：{wsStatus.lastEventType}（{formatDateTime(wsStatus.lastEventAt)}）
+          </p>
+        ) : null}
+        {wsStatus.lastError ? (
+          <p className="text-coral">
+            最近错误：{wsStatus.lastError}
+            {wsStatus.lastErrorAt ? `（${formatDateTime(wsStatus.lastErrorAt)}）` : ''}
+          </p>
+        ) : null}
+        {ready && !wsStatus.lastEventAt ? (
+          <p>
+            已连接但尚未收到群事件：请检查开放平台是否配置了 Webhook 回调地址（配置后事件走回调、WebSocket
+            收不到）、机器人是否已发布上线（未发布时仅沙箱环境配置的群可用）、群聊事件订阅权限是否开通。
+          </p>
+        ) : null}
+      </div>
+    );
+  };
+
   // 推送类型开关卡片：管理提醒与粉丝推送共用（含分类型测试按钮）
   const renderNotifyCard = (item: NotifyTypeMeta) => {
     const active = form.notify[item.key];
@@ -441,6 +505,7 @@ export default function AdminQQBotPage() {
             onClick={() => {
               void fetchSettings();
               void fetchBoundGroups();
+              void fetchWSStatus();
             }}
             disabled={loading}
           >
@@ -682,6 +747,7 @@ export default function AdminQQBotPage() {
                 QQ 群主动消息每群每月约 4 条（非白名单机器人），批量审核会聚合为一条推送以节省额度。
               </p>
             </div>
+            {renderWSStatus()}
             <Field
               label="推送类型"
               hint="新粉丝群/新站点审核通过后推送到下方勾选「上新推送」的粉丝群；开关修改后需保存生效"
@@ -708,7 +774,10 @@ export default function AdminQQBotPage() {
                       <RefreshCw className="h-3.5 w-3.5" />
                     )
                   }
-                  onClick={() => void fetchBoundGroups()}
+                  onClick={() => {
+                    void fetchBoundGroups();
+                    void fetchWSStatus();
+                  }}
                 >
                   刷新
                 </Button>
