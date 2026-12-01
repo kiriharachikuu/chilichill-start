@@ -183,6 +183,8 @@ export default function AdminQQBotPage() {
   }, []);
 
   const [wsStatus, setWsStatus] = useState<QQBotWSStatus | null>(null);
+  // 粉丝推送测试的指定目标群（留空则广播到勾选群）
+  const [fanTestOpenId, setFanTestOpenId] = useState('');
 
   const fetchWSStatus = useCallback(async () => {
     try {
@@ -320,7 +322,11 @@ export default function AdminQQBotPage() {
     if (!saved) return;
     setTestingType(type);
     try {
-      const res = await api.post<QQBotTestResult>('/api/admin/qq-bot/test', { type });
+      const fanTarget = fanTestOpenId.trim();
+      const res = await api.post<QQBotTestResult>('/api/admin/qq-bot/test', {
+        type,
+        ...((type === 'newGroup' || type === 'newSite') && fanTarget ? { groupOpenId: fanTarget } : {}),
+      });
       if (res.ok) {
         toast.success(`测试消息已发送：${res.sent.join('、')}`);
       } else {
@@ -331,7 +337,7 @@ export default function AdminQQBotPage() {
     } finally {
       setTestingType(null);
     }
-  }, [testingType, save, toast]);
+  }, [testingType, save, toast, fanTestOpenId]);
 
   // 勾选/取消「上新推送」：即时 PATCH，不随表单保存
   const toggleFanPush = useCallback(async (group: QQBotBoundGroupItem) => {
@@ -755,6 +761,17 @@ export default function AdminQQBotPage() {
               <div className="grid gap-3 sm:grid-cols-2">
                 {FAN_NOTIFY_TYPES.map(renderNotifyCard)}
               </div>
+            </Field>
+            <Field
+              label="测试目标群 OpenID"
+              hint="可选：填写后上方两类测试推送仅发给该群（不改动勾选状态）；留空则发给所有勾选「上新推送」的群"
+            >
+              <Input
+                value={fanTestOpenId}
+                maxLength={128}
+                onChange={(event) => setFanTestOpenId(event.target.value)}
+                placeholder="例如 5D6xxxxxxxxxxxxxxxx"
+              />
             </Field>
             <div className="flex items-center justify-end border-t border-white/10 pt-4">
               {saveButton}

@@ -8,7 +8,7 @@ import {
   fetchQQBotGuildChannels,
   fetchQQBotGuilds,
 } from '../../services/qq-bot/client';
-import { broadcastQQBotFanMessage } from '../../services/qq-bot/fan-push';
+import { broadcastQQBotFanMessage, sendQQBotFanMessageToGroup } from '../../services/qq-bot/fan-push';
 import {
   buildCommentReportNotifyMessage,
   buildNewGroupMessage,
@@ -104,10 +104,14 @@ export function adminQQBotRoutes(app: FastifyInstance) {
   // newGroup/newSite 走粉丝群通道（勾选的粉丝群），其余走管理提醒通道。
   const qqBotTestSchema = z.object({
     type: z.enum(['general', 'submission', 'report', 'daily', 'newGroup', 'newSite']).default('general'),
+    // 粉丝推送测试可指定单个群 OpenID；留空则广播到所有勾选「上新推送」的群
+    groupOpenId: z.string().trim().max(128, '群 OpenID 过长').optional(),
   });
   app.post('/api/admin/qq-bot/test', { preHandler: [app.requireAdmin] }, async (request) => {
-    const { type } = qqBotTestSchema.parse(request.body ?? {});
+    const { type, groupOpenId } = qqBotTestSchema.parse(request.body ?? {});
     const settings = await getStoredQQBotSettings();
+    const sendFan = (content: string) =>
+      groupOpenId ? sendQQBotFanMessageToGroup(groupOpenId, content) : broadcastQQBotFanMessage(content);
 
     if (type === 'newGroup') {
       const content = buildNewGroupMessage(
@@ -124,7 +128,7 @@ export function adminQQBotRoutes(app: FastifyInstance) {
         settings.siteBaseUrl,
         false,
       );
-      return broadcastQQBotFanMessage(content);
+      return sendFan(content);
     }
     if (type === 'newSite') {
       const content = buildNewSiteMessage(
@@ -136,7 +140,7 @@ export function adminQQBotRoutes(app: FastifyInstance) {
         },
         settings.siteBaseUrl,
       );
-      return broadcastQQBotFanMessage(content);
+      return sendFan(content);
     }
 
     let content: string;

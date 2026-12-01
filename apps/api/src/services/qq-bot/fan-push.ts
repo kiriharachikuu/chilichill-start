@@ -70,6 +70,28 @@ async function sendToGroup(groupOpenId: string, content: string, image: FanPushI
   return sendQQBotGroupMessage(groupOpenId, content);
 }
 
+/** 向指定群单发一条上新消息（后台测试推送指定目标用），不影响勾选状态 */
+export async function sendQQBotFanMessageToGroup(
+  groupOpenId: string,
+  content: string,
+  image?: FanPushImage | null,
+): Promise<QQBotBroadcastResult> {
+  const settings = await getStoredQQBotSettings();
+  if (!settings.appId || !settings.appSecret) {
+    return { ok: false, sent: [], error: '请先填写 QQ 机器人 AppID 与 AppSecret' };
+  }
+  try {
+    const result = await sendToGroup(groupOpenId, content, image ?? null);
+    return {
+      ok: result.ok,
+      sent: result.ok ? [`群 ${groupOpenId}`] : [],
+      error: result.error,
+    };
+  } catch (error) {
+    return { ok: false, sent: [], error: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300) };
+  }
+}
+
 /**
  * 向后台勾选的粉丝群（BotBoundGroup.fanPushEnabled）广播同一条上新消息。
  * 与 broadcastQQBotMessage（管理提醒目标）互不影响；任一成功即视为 ok。
