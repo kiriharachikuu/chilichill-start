@@ -30,6 +30,7 @@ import { buttonClass } from '../components/Button';
 import { useLoginDialog } from '../components/LoginModal';
 import ActivityCard from '../components/ActivityCard';
 import Card from '../components/Card';
+import CustomHtml from '../components/CustomHtml';
 import EmptyState from '../components/EmptyState';
 import GroupCard from '../components/GroupCard';
 import SectionHeading from '../components/SectionHeading';
@@ -147,8 +148,8 @@ export default function HomePage() {
           }`}
         >
           {heroIsCustom ? (
-            // 自定义 HTML：仅管理员可编辑，留空回落示例代码
-            <div dangerouslySetInnerHTML={{ __html: hero.htmlCode || HOME_HERO_HTML_SAMPLE }} />
+            // 自定义 HTML：仅管理员可编辑，支持脚本执行，留空回落示例代码
+            <CustomHtml html={hero.htmlCode || HOME_HERO_HTML_SAMPLE} />
           ) : (
             <Fragment>
           {heroIsMinimal ? null : (

@@ -749,7 +749,7 @@ function HeroSettingsCard() {
       {form.layout === 'custom' ? (
         <Field
           label="HTML 代码"
-          hint="替换首屏内容区（背景与遮罩仍生效，下方文案字段不再生效）。样式请写内联 style，Tailwind 类不保证可用；留空则使用示例代码。仅管理员可编辑，请勿粘贴来路不明的代码。"
+          hint="替换首屏内容区（背景与遮罩仍生效，下方文案字段不再生效）。样式请写内联 style，Tailwind 类不保证可用；支持 <script> 脚本（定时器在离开页面时自动清理）；留空则使用示例代码。仅管理员可编辑，请勿粘贴来路不明的代码。"
         >
           <div className="space-y-2">
             <Button
