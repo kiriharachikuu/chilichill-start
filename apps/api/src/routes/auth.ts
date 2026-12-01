@@ -102,7 +102,8 @@ function toPublicUser(user: UserRow, mutedUntil: string | null = null): PublicUs
   };
 }
 
-// 分配 6 位纯数字 uid：取当前最大 uid + 1（100001 起），冲突时重试。
+// 分配 6 位纯数字 uid：从 100001 起取最小未被占用的号码，冲突时重试。
+// 不用 max+1：手动指定的大号（如 114514）会劫持序列，导致后续注册跳过前面号段。
 // role 供管理后台代注册时指定用户组，公开注册固定为默认 USER。
 export async function createUserWithUid(data: {
   email: string;
@@ -113,8 +114,10 @@ export async function createUserWithUid(data: {
   role?: string;
 }): Promise<UserRow> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const last = await prisma.user.findFirst({ orderBy: { uid: 'desc' }, select: { uid: true } });
-    const uid = (last?.uid ?? 100000) + 1;
+    const rows = await prisma.user.findMany({ where: { uid: { not: null } }, select: { uid: true } });
+    const taken = new Set(rows.map((row) => row.uid));
+    let uid = 100001;
+    while (taken.has(uid)) uid += 1;
     try {
       return await prisma.user.create({ data: { ...data, uid } });
     } catch (error) {

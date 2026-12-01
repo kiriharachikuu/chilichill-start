@@ -17,9 +17,11 @@ const TARGET_EMAIL = 'admin-users-target@test.dev';
 const NEW_EMAIL = 'admin-users-new@test.dev';
 const AUTO_EMAIL = 'admin-users-auto@test.dev';
 const ROLE_EMAIL = 'admin-users-role@test.dev';
+const HIJACK_EMAIL = 'admin-users-hijack@test.dev';
+const AFTER_HIJACK_EMAIL = 'admin-users-after-hijack@test.dev';
 const PASSWORD = 'password-123';
 
-const ALL_EMAILS = [ADMIN_EMAIL, MOD_EMAIL, TARGET_EMAIL, NEW_EMAIL, AUTO_EMAIL, ROLE_EMAIL];
+const ALL_EMAILS = [ADMIN_EMAIL, MOD_EMAIL, TARGET_EMAIL, NEW_EMAIL, AUTO_EMAIL, ROLE_EMAIL, HIJACK_EMAIL, AFTER_HIJACK_EMAIL];
 
 let app: FastifyInstance;
 let adminToken: string;
@@ -243,6 +245,25 @@ describe('站长代注册新用户', () => {
     expect(body.item.uid).toBeGreaterThanOrEqual(100000);
     expect(body.item.uid).toBeLessThanOrEqual(999999);
     expect(body.item.role).toBe('USER');
+  });
+
+  it('手动指定大 UID 后自动取号不被劫持', async () => {
+    const hijack = await adminRequest('POST', '/api/admin/users', {
+      email: HIJACK_EMAIL,
+      password: 'hijack-123',
+      nickname: '手动大号用户',
+      uid: 930003,
+    });
+    expect(hijack.statusCode, hijack.body).toBe(201);
+
+    const res = await adminRequest('POST', '/api/admin/users', {
+      email: AFTER_HIJACK_EMAIL,
+      password: 'after-123',
+      nickname: '大号后自动用户',
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    // 自动取号从 100001 起补空位，而不是跟随手动大号到 930004
+    expect(res.json().item.uid).toBeLessThan(930003);
   });
 
   it('指定已有 UID 返回 409', async () => {

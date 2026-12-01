@@ -281,7 +281,7 @@ export function adminUsersRoutes(app: FastifyInstance) {
         throw error;
       }
     } else {
-      // 未指定 UID：复用注册流程的自动分配逻辑（取最大 uid + 1）
+      // 未指定 UID：复用注册流程的自动分配逻辑（从 100001 起取最小可用号）
       user = await createUserWithUid({
         email,
         nickname: body.nickname,
