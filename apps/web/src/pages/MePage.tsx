@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import {
   Award,
@@ -139,6 +139,22 @@ const MODULES: { key: ModuleKey; label: string; icon: LucideIcon; description: s
     label: '处罚与通知',
     icon: ShieldAlert,
     description: '查看你的处罚状态（警告/禁言/封号）与系统通知，举报核实后系统会按阶梯规则自动处罚并在此告知。',
+  },
+];
+
+// 侧栏菜单按功能视角分组（与后台 AdminLayout 同一套布局）：通行证资料 → 内容互动 → 安全
+const ME_NAV_GROUPS: { title: string; items: typeof MODULES }[] = [
+  {
+    title: '通行证',
+    items: MODULES.filter((module) => ['PROFILE', 'BADGES', 'OAUTH_APPS'].includes(module.key)),
+  },
+  {
+    title: '内容互动',
+    items: MODULES.filter((module) => ['FOLLOWING', 'FAVORITES', 'SUBMISSIONS'].includes(module.key)),
+  },
+  {
+    title: '安全',
+    items: MODULES.filter((module) => module.key === 'PENALTY'),
   },
 ];
 
@@ -1191,6 +1207,13 @@ export default function MePage() {
     setParams(next, { replace: true });
   };
 
+  const moduleButtonClass = (isActive: boolean) =>
+    `flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm transition ${
+      isActive
+        ? 'border border-amber/35 bg-amber/10 font-medium text-amber'
+        : 'border border-transparent text-muted hover:border-white/10 hover:bg-white/[0.04] hover:text-ink'
+    }`;
+
   return (
     <div className="mx-auto w-full max-w-6xl space-y-8 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
       <SectionHeading
@@ -1199,70 +1222,84 @@ export default function MePage() {
         description="管理通行证资料与授权应用、追踪投稿审核进度；收到的点赞、评论与关注动态已并入通知中心。"
       />
 
-      <nav
-        aria-label="个人中心模块"
-        className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/8 bg-white/[0.03] p-1.5"
-      >
-        {MODULES.map((module) => {
-          const Icon = module.icon;
-          const isActive = activeModule === module.key;
-          return (
-            <button
-              key={module.key}
-              type="button"
-              onClick={() => openModule(module.key)}
-              aria-current={isActive ? 'page' : undefined}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm transition ${
-                isActive ? 'bg-amber/15 font-medium text-amber' : 'text-muted hover:bg-white/[0.04] hover:text-ink'
-              }`}
-            >
-              <Icon className="h-4 w-4" /> {module.label}
-            </button>
-          );
-        })}
-      </nav>
+      {/* 移动端保持普通文档流（菜单横向滚动吸附在顶栏下方），桌面端与后台一致切双栏网格 */}
+      <div className="lg:grid lg:grid-cols-[13rem_1fr] lg:items-start lg:gap-6">
+        {/* 菜单固定不随页面滚动：移动端吸附在顶栏（h-14）下方，桌面端吸附在视口顶部 */}
+        <aside className="sticky top-14 z-20 mb-4 min-w-0 bg-space-50 py-2 lg:top-0 lg:z-auto lg:mb-0 lg:bg-transparent lg:py-4 lg:self-start">
+          <nav
+            aria-label="个人中心模块"
+            className="custom-scrollbar flex gap-1.5 overflow-x-auto rounded-2xl border border-white/8 bg-white/[0.03] p-1.5 lg:max-h-[calc(100vh-2rem)] lg:flex-col lg:overflow-y-auto"
+          >
+            {ME_NAV_GROUPS.map((group) => (
+              <Fragment key={group.title}>
+                {/* 分组标题仅桌面侧栏展示，移动端横向滚动条保持平铺 */}
+                <p className="hidden px-3.5 pb-1 pt-3 text-[10px] font-bold uppercase tracking-[0.2em] text-muted/60 lg:block lg:first:pt-1.5">
+                  {group.title}
+                </p>
+                {group.items.map((module) => {
+                  const Icon = module.icon;
+                  const isActive = activeModule === module.key;
+                  return (
+                    <button
+                      key={module.key}
+                      type="button"
+                      onClick={() => openModule(module.key)}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={moduleButtonClass(isActive)}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" /> {module.label}
+                    </button>
+                  );
+                })}
+              </Fragment>
+            ))}
+          </nav>
+        </aside>
 
-      <p className="-mt-2 text-sm text-muted">{MODULES.find((m) => m.key === activeModule)?.description}</p>
+        <div className="min-w-0 space-y-6">
+          <p className="text-sm text-muted">{MODULES.find((m) => m.key === activeModule)?.description}</p>
 
-      <div className={activeModule === 'PROFILE' ? '' : 'hidden'}>
-        <ProfileEditor />
+          <div className={activeModule === 'PROFILE' ? '' : 'hidden'}>
+            <ProfileEditor />
+          </div>
+
+          {visited.OAUTH_APPS ? (
+            <div className={activeModule === 'OAUTH_APPS' ? '' : 'hidden'}>
+              <AuthorizedAppsModule />
+            </div>
+          ) : null}
+
+          {visited.BADGES ? (
+            <div className={activeModule === 'BADGES' ? '' : 'hidden'}>
+              <BadgesModule />
+            </div>
+          ) : null}
+
+          {visited.SUBMISSIONS ? (
+            <div className={activeModule === 'SUBMISSIONS' ? '' : 'hidden'}>
+              <SubmissionsModule />
+            </div>
+          ) : null}
+
+          {visited.FOLLOWING ? (
+            <div className={activeModule === 'FOLLOWING' ? '' : 'hidden'}>
+              <FollowingModule />
+            </div>
+          ) : null}
+
+          {visited.FAVORITES ? (
+            <div className={activeModule === 'FAVORITES' ? '' : 'hidden'}>
+              <FavoritesModule />
+            </div>
+          ) : null}
+
+          {visited.PENALTY ? (
+            <div className={activeModule === 'PENALTY' ? '' : 'hidden'}>
+              <PenaltyStatusModule />
+            </div>
+          ) : null}
+        </div>
       </div>
-
-      {visited.OAUTH_APPS ? (
-        <div className={activeModule === 'OAUTH_APPS' ? '' : 'hidden'}>
-          <AuthorizedAppsModule />
-        </div>
-      ) : null}
-
-      {visited.BADGES ? (
-        <div className={activeModule === 'BADGES' ? '' : 'hidden'}>
-          <BadgesModule />
-        </div>
-      ) : null}
-
-      {visited.SUBMISSIONS ? (
-        <div className={activeModule === 'SUBMISSIONS' ? '' : 'hidden'}>
-          <SubmissionsModule />
-        </div>
-      ) : null}
-
-      {visited.FOLLOWING ? (
-        <div className={activeModule === 'FOLLOWING' ? '' : 'hidden'}>
-          <FollowingModule />
-        </div>
-      ) : null}
-
-      {visited.FAVORITES ? (
-        <div className={activeModule === 'FAVORITES' ? '' : 'hidden'}>
-          <FavoritesModule />
-        </div>
-      ) : null}
-
-      {visited.PENALTY ? (
-        <div className={activeModule === 'PENALTY' ? '' : 'hidden'}>
-          <PenaltyStatusModule />
-        </div>
-      ) : null}
     </div>
   );
 }
