@@ -15,6 +15,19 @@ const TARGET_EMAIL = 'badge-target@test.dev';
 const TARGET_UID = 900220;
 const TEST_KEY = 'adm-test';
 
+// 后台任务为 fire-and-forget：轮询等待条件成立（支持 async 条件查库）
+async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await condition())) {
+    if (Date.now() > deadline) {
+      throw new Error('waitFor 超时：后台通知任务未执行');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 describe('勋章后台管理', () => {
   let app: FastifyInstance;
   let adminCookie: string;
@@ -175,5 +188,35 @@ describe('勋章后台管理', () => {
 
     const missing = await asAdmin('PATCH', `/api/admin/badges/${badgeId}`, { name: '不存在' });
     expect(missing.statusCode).toBe(404);
+  });
+
+  it('手动发放成功产生站内通知；重复发放不重复通知', async () => {
+    // 独立勋章自建自清，避免影响前面删除/审计用例
+    const badge = await prisma.badge.create({
+      data: { key: 'adm-notify', name: '通知测试勋章', conditionType: 'EXTERNAL', enabled: true },
+    });
+    const where = {
+      userId: targetUserId,
+      type: 'BADGE_GRANTED',
+      content: '恭喜获得勋章「通知测试勋章」',
+    } as const;
+    try {
+      const first = await asAdmin('POST', `/api/admin/badges/${badge.id}/grant`, { uid: TARGET_UID });
+      expect(first.statusCode, first.body).toBe(200);
+      expect(first.json()).toMatchObject({ granted: true, duplicate: false });
+
+      await waitFor(async () => (await prisma.notification.count({ where })) === 1);
+      const notification = await prisma.notification.findFirst({ where });
+      expect(notification).toMatchObject({ linkUrl: `/space/${TARGET_UID}?tab=badges`, readAt: null });
+
+      const again = await asAdmin('POST', `/api/admin/badges/${badge.id}/grant`, { uid: TARGET_UID });
+      expect(again.statusCode, again.body).toBe(200);
+      expect(again.json()).toMatchObject({ granted: false, duplicate: true });
+      await sleep(100);
+      expect(await prisma.notification.count({ where })).toBe(1);
+    } finally {
+      // 勋章级联清理 UserBadge/GrantLog；通知随用户删除级联
+      await prisma.badge.delete({ where: { id: badge.id } });
+    }
   });
 });

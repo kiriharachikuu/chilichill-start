@@ -33,6 +33,7 @@ import { publicPenaltyRoutes } from './routes/penalties';
 import { publicGroupsRoutes } from './routes/groups';
 import { metaRoutes } from './routes/meta';
 import { qrcodeRoutes } from './routes/qrcode';
+import { searchRoutes } from './routes/search';
 import { publicSitesRoutes } from './routes/sites';
 import { seoRoutes } from './routes/seo';
 import { submissionsRoutes } from './routes/submissions';
@@ -120,6 +121,7 @@ export async function buildApp() {
   publicSitesRoutes(app);
   publicActivitiesRoutes(app);
   publicGalleryRoutes(app);
+  searchRoutes(app);
   metaRoutes(app);
   seoRoutes(app);
   submissionsRoutes(app);

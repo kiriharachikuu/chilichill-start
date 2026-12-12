@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { NOTIFICATION_TYPE_LABELS } from '@spaceport/shared';
 import { buildApp } from '../src/app';
 import { prisma } from '../src/prisma';
 
@@ -10,7 +11,7 @@ import { prisma } from '../src/prisma';
 // - 审核自审排除、approve 事务落地、reject → resubmit 链路
 // 鉴权为 cookie JWT；requireReviewer 实时查库取角色，审核人必须真实存在于 DB（role='MODERATOR'）
 
-const TEST_EMAILS = ['sub-a@test.dev', 'sub-b@test.dev', 'sub-mod@test.dev', 'sub-admin@test.dev'];
+const TEST_EMAILS = ['sub-a@test.dev', 'sub-b@test.dev', 'sub-mod@test.dev', 'sub-admin@test.dev', 'sub-batch@test.dev'];
 const TEST_IMAGE_URL_PREFIX = '/test/submissions/';
 
 interface TestUser {
@@ -405,5 +406,182 @@ describe('审核流程（requireReviewer）', () => {
 
     const submission = await prisma.submission.findUnique({ where: { id: submissionGroupId } });
     expect(submission).toMatchObject({ status: 'PENDING', reviewNote: null, reviewerId: null, reviewedAt: null });
+  });
+});
+
+// ===== 审核结果站内通知（P0 方向二）=====
+// 后台任务为 fire-and-forget：轮询等待条件成立（支持 async 条件查库）
+async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await condition())) {
+    if (Date.now() > deadline) {
+      throw new Error('waitFor 超时：后台通知任务未执行');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('审核结果站内通知', () => {
+  it('画廊投稿通过：通知投稿人并携带 focus 跳转', async () => {
+    await waitFor(
+      async () =>
+        (await prisma.notification.count({ where: { userId: userA.id, type: 'SUBMISSION_APPROVED' } })) === 1,
+    );
+    const submission = await prisma.submission.findUnique({ where: { id: submissionGalleryId } });
+    const notification = await prisma.notification.findFirst({
+      where: { userId: userA.id, type: 'SUBMISSION_APPROVED' },
+    });
+    expect(notification).toMatchObject({
+      title: NOTIFICATION_TYPE_LABELS.SUBMISSION_APPROVED,
+      content: '你的投稿《投稿测试作品》已通过审核，快去画廊看看吧',
+      linkUrl: `/gallery?focus=${submission!.targetId}`,
+      readAt: null,
+    });
+  });
+
+  it('投稿驳回：通知含驳回原因并跳转我的投稿页（重投后通知保留）', async () => {
+    await waitFor(
+      async () =>
+        (await prisma.notification.count({ where: { userId: userA.id, type: 'SUBMISSION_REJECTED' } })) === 1,
+    );
+    const notification = await prisma.notification.findFirst({
+      where: { userId: userA.id, type: 'SUBMISSION_REJECTED' },
+    });
+    expect(notification).toMatchObject({
+      title: NOTIFICATION_TYPE_LABELS.SUBMISSION_REJECTED,
+      content: '你的投稿《测试群组》未通过审核：测试驳回，请修改后重投',
+      linkUrl: '/me?tab=submissions',
+    });
+  });
+
+  it('自审拦截与管理员自审通过均不产生通知', async () => {
+    // 审核员自审被 403 拦截，未发生审核行为，不应有任何通知
+    expect(await prisma.notification.count({ where: { userId: moderator.id } })).toBe(0);
+
+    // 管理员持有 review:self 权限可自审通过，但触发者===接收者跳过通知
+    const self = await createSubmission(admin, 'GALLERY', galleryPayload());
+    expect(self.statusCode, self.body).toBe(201);
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/admin/submissions/${self.json().item.id}/approve`,
+      ...auth(admin),
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    await sleep(100);
+    expect(await prisma.notification.count({ where: { userId: admin.id } })).toBe(0);
+  });
+
+  it('通知服务异常不影响审核落库（失败隔离）', async () => {
+    const notifyModule = await import('../src/services/notify');
+    const spy = vi
+      .spyOn(notifyModule, 'notifySubmissionReviewedInBackground')
+      .mockImplementation(() => {
+        throw new Error('模拟通知服务故障');
+      });
+    try {
+      const created = await createSubmission(userB, 'GALLERY', galleryPayload());
+      expect(created.statusCode, created.body).toBe(201);
+      // 通知在事务提交后才同步抛错：不断言响应码，只验证审核结果已落库
+      await app.inject({
+        method: 'POST',
+        url: `/api/admin/submissions/${created.json().item.id}/approve`,
+        ...auth(admin),
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(
+        await prisma.submission.findUnique({ where: { id: created.json().item.id } }),
+      ).toMatchObject({ status: 'APPROVED' });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('批量审核与通知', () => {
+  let batchUser: TestUser;
+  let batchIds: string[] = [];
+
+  beforeAll(async () => {
+    batchUser = await prisma.user.create({
+      data: { email: 'sub-batch@test.dev', nickname: '批量投稿人', passwordHash: 'test-only', uid: 900015 },
+      select: { id: true, nickname: true, role: true },
+    });
+    // 直接落库 20 条 PENDING 投稿，绕过接口逐条创建
+    await prisma.submission.createMany({
+      data: Array.from({ length: 20 }, (_, index) => ({
+        submitterId: batchUser.id,
+        entityType: 'GALLERY',
+        mode: 'CREATE',
+        status: 'PENDING',
+        payload: JSON.stringify({
+          imageUrl: `${TEST_IMAGE_URL_PREFIX}${randomUUID()}.jpg`,
+          title: `批量投稿${index + 1}`,
+          mediaType: 'PAINTING',
+        }),
+      })),
+    });
+    batchIds = (
+      await prisma.submission.findMany({ where: { submitterId: batchUser.id }, select: { id: true } })
+    ).map((row) => row.id);
+  });
+
+  it('参数校验：ids 为空 / 超过 20 条 / 驳回缺原因均 400', async () => {
+    const empty = await app.inject({
+      method: 'POST',
+      url: '/api/admin/submissions/batch',
+      ...auth(admin),
+      payload: { ids: [], action: 'approve' },
+    });
+    expect(empty.statusCode).toBe(400);
+    expect(empty.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+
+    const tooMany = await app.inject({
+      method: 'POST',
+      url: '/api/admin/submissions/batch',
+      ...auth(admin),
+      payload: { ids: [...batchIds, 'extra-id'], action: 'approve' },
+    });
+    expect(tooMany.statusCode).toBe(400);
+
+    const noNote = await app.inject({
+      method: 'POST',
+      url: '/api/admin/submissions/batch',
+      ...auth(admin),
+      payload: { ids: [batchIds[0]!], action: 'reject' },
+    });
+    expect(noNote.statusCode).toBe(400);
+
+    // 校验失败不应改动任何投稿状态
+    expect(
+      await prisma.submission.count({ where: { submitterId: batchUser.id, status: 'PENDING' } }),
+    ).toBe(20);
+  });
+
+  it('批量通过 20 条：逐条成功且各产生一条通知', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/admin/submissions/batch',
+      ...auth(admin),
+      payload: { ids: batchIds, action: 'approve' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const body = res.json();
+    expect(body.succeeded).toHaveLength(20);
+    expect(body.failed).toHaveLength(0);
+
+    await waitFor(
+      async () =>
+        (await prisma.notification.count({ where: { userId: batchUser.id, type: 'SUBMISSION_APPROVED' } })) === 20,
+    );
+    const notifications = await prisma.notification.findMany({ where: { userId: batchUser.id } });
+    expect(notifications.every((row) => row.linkUrl?.startsWith('/gallery?focus='))).toBe(true);
+    expect(notifications.map((row) => row.content)).toEqual(
+      expect.arrayContaining([
+        '你的投稿《批量投稿1》已通过审核，快去画廊看看吧',
+        '你的投稿《批量投稿20》已通过审核，快去画廊看看吧',
+      ]),
+    );
   });
 });

@@ -171,6 +171,8 @@ model GalleryImage {
   uploader    User?    @relation("GalleryUploader", fields: [uploaderId], references: [id])
   uploaderId  String?
   published   Boolean  @default(true)
+  // 点赞数冗余字段：点赞 toggle 时同步写回，供热门排序使用（存量数据由回填脚本补齐）
+  likeCount   Int      @default(0)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   likes       GalleryLike[]
@@ -178,6 +180,7 @@ model GalleryImage {
 
   @@index([published, createdAt])
   @@index([published, mediaType])
+  @@index([published, likeCount])
   @@index([uploaderId])
 }
 
@@ -195,17 +198,22 @@ model GalleryLike {
 }
 
 model GalleryComment {
-  id        String          @id @default(cuid())
-  image     GalleryImage    @relation(fields: [imageId], references: [id], onDelete: Cascade)
+  id        String           @id @default(cuid())
+  image     GalleryImage     @relation(fields: [imageId], references: [id], onDelete: Cascade)
   imageId   String
-  user      User            @relation("GalleryComments", fields: [userId], references: [id], onDelete: Cascade)
+  user      User             @relation("GalleryComments", fields: [userId], references: [id], onDelete: Cascade)
   userId    String
   content   String
-  createdAt DateTime        @default(now())
+  createdAt DateTime         @default(now())
   reports   CommentReport[]
+  // 楼中楼（仅一层）：回复指向顶层评论；删顶层时级联删回复
+  parent    GalleryComment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  parentId  String?
+  replies   GalleryComment[] @relation("CommentReplies")
 
   @@index([imageId, createdAt])
   @@index([userId])
+  @@index([parentId, createdAt])
 }
 
 model Submission {
@@ -330,6 +338,8 @@ model Notification {
   type      String
   title     String
   content   String
+  // 站内相对跳转路径（如 /gallery?focus=<id>）；历史通知为 null
+  linkUrl   String?
   readAt    DateTime?
   createdAt DateTime  @default(now())
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import {
   Award,
   Clock3,
@@ -1075,16 +1075,23 @@ function BadgesModule() {
 
 export default function MePage() {
   const { user, loading: authLoading } = useAuth();
-  // 进入页面默认展示「点赞与评论」模块
-  const [activeModule, setActiveModule] = useState<ModuleKey>('INTERACTIONS');
+  // 页签初始化自 ?tab=（小写键值，与通知 linkUrl 的 /me?tab=submissions 口径一致），非法值回退默认
+  const [params, setParams] = useSearchParams();
+  const tabParam = (params.get('tab') ?? '').toUpperCase();
+  const initialModule: ModuleKey = MODULES.some((module) => module.key === tabParam)
+    ? (tabParam as ModuleKey)
+    : 'INTERACTIONS';
+  // 进入页面默认展示「点赞与评论」模块（URL 带合法 tab 时直达对应模块）
+  const [activeModule, setActiveModule] = useState<ModuleKey>(initialModule);
   // 访问过的模块保持挂载（仅隐藏），切换回来时不丢失编辑中的草稿与列表状态
   const [visited, setVisited] = useState<Record<ModuleKey, boolean>>({
     PROFILE: false,
     OAUTH_APPS: false,
     BADGES: false,
     SUBMISSIONS: false,
-    INTERACTIONS: true,
+    INTERACTIONS: false,
     PENALTY: false,
+    [initialModule]: true,
   });
 
   if (authLoading) {
@@ -1098,6 +1105,10 @@ export default function MePage() {
   const openModule = (key: ModuleKey) => {
     setActiveModule(key);
     setVisited((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+    // 页签切换写 URL（replace 不产生历史记录），刷新/分享保持当前页签
+    const next = new URLSearchParams(params);
+    next.set('tab', key.toLowerCase());
+    setParams(next, { replace: true });
   };
 
   return (

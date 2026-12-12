@@ -6,6 +6,8 @@ import {
   ReceivedLikeListResponse,
   type NotificationItem,
   type NotificationListResponse,
+  type NotificationReadAllResponse,
+  type NotificationUnreadCountResponse,
   type OAuthAppStatus,
   type OAuthAuthorizedApp,
   type OAuthAuthorizedAppListResponse,
@@ -14,7 +16,7 @@ import {
 } from '@spaceport/shared';
 import { z } from 'zod';
 import { HttpError } from '../lib/errors';
-import { pageParams, pageQuery, pageSizeQuery } from '../lib/query';
+import { optionalEnumQuery, pageParams, pageQuery, pageSizeQuery } from '../lib/query';
 import {
   galleryUploaderSelect,
   serializeGalleryImage,
@@ -38,11 +40,17 @@ const receivedQuerySchema = z.object({
   pageSize: pageSizeQuery(10, 30),
 });
 
+// 通知列表：unreadOnly 仅接受 'true' / 'false'，非法值由 Zod 拦截为 400
+const notificationQuerySchema = receivedQuerySchema.extend({
+  unreadOnly: optionalEnumQuery(['true', 'false']),
+});
+
 function serializeNotification(notification: {
   id: string;
   type: string;
   title: string;
   content: string;
+  linkUrl: string | null;
   readAt: Date | null;
   createdAt: Date;
 }): NotificationItem {
@@ -51,6 +59,8 @@ function serializeNotification(notification: {
     type: notification.type as NotificationItem['type'],
     title: notification.title,
     content: notification.content,
+    // 历史通知无 linkUrl 时补 null，前端按类型给默认跳转
+    linkUrl: notification.linkUrl ?? null,
     readAt: notification.readAt ? notification.readAt.toISOString() : null,
     createdAt: notification.createdAt.toISOString(),
   };
@@ -148,16 +158,43 @@ export function userRoutes(app: FastifyInstance) {
     return response;
   });
 
-  // 我的系统通知：处罚触发/撤销等，按时间倒序分页
+  // 未读通知数（铃铛红点）
+  app.get(
+    '/api/users/me/notifications/unread-count',
+    { preHandler: [app.authenticate] },
+    async (request) => {
+      const userId = requireUser(request).sub;
+      const count = await prisma.notification.count({ where: { userId, readAt: null } });
+      const response: NotificationUnreadCountResponse = { count };
+      return response;
+    },
+  );
+
+  // 全部标记已读：updateMany 天然幂等，重复调用 updated 为 0
+  app.post(
+    '/api/users/me/notifications/read-all',
+    { preHandler: [app.authenticate] },
+    async (request) => {
+      const userId = requireUser(request).sub;
+      const result = await prisma.notification.updateMany({
+        where: { userId, readAt: null },
+        data: { readAt: new Date() },
+      });
+      const response: NotificationReadAllResponse = { updated: result.count };
+      return response;
+    },
+  );
+
+  // 我的系统通知：处罚/审核结果/互动反馈等，按时间倒序分页；unreadOnly=true 仅看未读
   app.get('/api/users/me/notifications', { preHandler: [app.authenticate] }, async (request) => {
     const userId = requireUser(request).sub;
-    const query = receivedQuerySchema.parse(request.query ?? {});
+    const query = notificationQuerySchema.parse(request.query ?? {});
     const { page, pageSize, skip, take } = pageParams(query.page, query.pageSize, {
       pageSize: 10,
       maxPageSize: 30,
     });
 
-    const where = { userId };
+    const where = { userId, ...(query.unreadOnly === 'true' ? { readAt: null } : {}) };
     const [total, notifications] = await Promise.all([
       prisma.notification.count({ where }),
       prisma.notification.findMany({

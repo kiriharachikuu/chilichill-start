@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Flag, Heart, Loader2, MessageSquare, MessageSquareWarning, SendHorizontal, Trash2 } from 'lucide-react';
+import { Flag, Heart, Loader2, MessageSquare, MessageSquareWarning, Reply, SendHorizontal, Trash2 } from 'lucide-react';
 import {
   spaceHref,
   type GalleryCommentItem,
@@ -41,7 +41,7 @@ export default function GalleryDetailModal({
   const { openLogin } = useLoginDialog();
 
   const [comments, setComments] = useState<GalleryCommentItem[]>([]);
-  // null 表示尚未加载，与「已加载为 0」区分，避免删光评论后回退到过期卡片值
+  // 发/删接口返回的评论总数（含回复）；null 表示尚未操作过，回退到卡片计数（含 0 也生效）
   const [commentTotal, setCommentTotal] = useState<number | null>(null);
   const [commentPage, setCommentPage] = useState(1);
   const [hasMoreComments, setHasMoreComments] = useState(false);
@@ -50,6 +50,10 @@ export default function GalleryDetailModal({
   const [loadingMore, setLoadingMore] = useState(false);
   const [content, setContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // 楼中楼：当前正在回复的顶层评论（同一时刻只展开一个回复框）
+  const [replyingTo, setReplyingTo] = useState<GalleryCommentItem | null>(null);
+  const [replyContent, setReplyContent] = useState('');
+  const [replySubmitting, setReplySubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingComment, setDeletingComment] = useState<GalleryCommentItem | null>(null);
   const [reportingId, setReportingId] = useState<string | null>(null);
@@ -78,7 +82,8 @@ export default function GalleryDetailModal({
         );
         if (signal?.aborted) return;
         setComments((prev) => (append ? [...prev, ...res.items] : res.items));
-        setCommentTotal(res.total);
+        // 注意：列表 total 是顶层评论数（不含回复），头部总数沿用卡片 commentCount
+        // 或发/删接口返回的 commentCount（含回复），不能用 res.total 覆盖
         setCommentPage(res.page);
         setHasMoreComments(res.hasMore);
       } catch {
@@ -108,6 +113,9 @@ export default function GalleryDetailModal({
   useEffect(() => {
     // 切换/关闭图片时取消仍在途的重试/加载更多请求
     commentsAbortRef.current?.abort();
+    // 回复框指向旧图的评论，切换/关闭时一律收起
+    setReplyingTo(null);
+    setReplyContent('');
     const imageId = image?.id;
     if (!imageId) {
       setComments([]);
@@ -169,18 +177,94 @@ export default function GalleryDetailModal({
     }
   };
 
-  // 已加载评论数优先（含 0）；仅未加载（null）时回退到卡片上的计数
+  // 发/删接口返回的评论总数（含回复）优先；未操作过时回退到卡片上的计数
   const commentCount = commentTotal ?? image?.commentCount ?? 0;
 
-  // 删除自己的评论：二次确认，即时生效且不可恢复
+  // 收起回复框并清空草稿
+  const cancelReply = () => {
+    setReplyingTo(null);
+    setReplyContent('');
+  };
+
+  // 回复顶层评论：未登录引导登录，禁言提示（与底部评论框口径一致）
+  const openReply = (comment: GalleryCommentItem) => {
+    if (!user) {
+      openLogin();
+      return;
+    }
+    if (isUserMuted(user)) {
+      toast.error('您处于禁言处罚中，暂时无法回复');
+      return;
+    }
+    setReplyingTo(comment);
+    setReplyContent('');
+  };
+
+  // 发布回复：带 parentId，成功后追加到对应顶层评论的 replies 并同步计数
+  const submitReply = async () => {
+    if (!image || !replyingTo) return;
+    if (!user) {
+      openLogin();
+      return;
+    }
+    const trimmed = replyContent.trim();
+    if (!trimmed || replySubmitting) return;
+    const parentId = replyingTo.id;
+    setReplySubmitting(true);
+    try {
+      const res = await api.post<{ item: GalleryCommentItem; commentCount: number }>(
+        `/api/gallery/${image.id}/comments`,
+        { content: trimmed, parentId },
+      );
+      setComments((prev) =>
+        prev.map((comment) =>
+          comment.id === parentId
+            ? {
+                ...comment,
+                replies: [...(comment.replies ?? []), res.item],
+                replyCount: (comment.replyCount ?? comment.replies?.length ?? 0) + 1,
+              }
+            : comment,
+        ),
+      );
+      setCommentTotal(res.commentCount);
+      onCommentCountChange(image.id, res.commentCount);
+      cancelReply();
+      toast.success('回复已发布');
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : '回复发布失败，请稍后再试');
+    } finally {
+      setReplySubmitting(false);
+    }
+  };
+
+  // 删除自己的评论/回复：二次确认，即时生效且不可恢复
   const confirmDeleteComment = async () => {
     if (!image || !deletingComment) return;
-    setDeletingId(deletingComment.id);
+    const target = deletingComment;
+    setDeletingId(target.id);
     try {
       const res = await api.delete<{ commentCount: number }>(
-        `/api/gallery/comments/${deletingComment.id}`,
+        `/api/gallery/comments/${target.id}`,
       );
-      setComments((prev) => prev.filter((item) => item.id !== deletingComment.id));
+      if (target.parentId) {
+        // 删除回复：只从对应顶层评论的 replies 中移除该条
+        setComments((prev) =>
+          prev.map((comment) =>
+            comment.id === target.parentId
+              ? {
+                  ...comment,
+                  replies: (comment.replies ?? []).filter((reply) => reply.id !== target.id),
+                  replyCount: Math.max(0, (comment.replyCount ?? 1) - 1),
+                }
+              : comment,
+          ),
+        );
+      } else {
+        // 删除顶层评论：回复嵌套其中，随之一并移除（与后端级联删除一致）
+        setComments((prev) => prev.filter((item) => item.id !== target.id));
+        if (replyingTo?.id === target.id) cancelReply();
+      }
       setCommentTotal(res.commentCount);
       onCommentCountChange(image.id, res.commentCount);
       toast.success('评论已删除');
@@ -325,104 +409,222 @@ export default function GalleryDetailModal({
                 </div>
               ) : (
                 <>
-                  {comments.map((comment) => (
-                    <div key={comment.id} className="flex items-start gap-2.5">
-                      <div
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden border border-white/10 text-[11px] font-black text-white ${gradientFor(comment.user?.nickname ?? comment.id)}`}
-                      >
-                        {comment.user?.avatarUrl ? (
-                          <img
-                            src={comment.user.avatarUrl}
-                            alt=""
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          initialOf(comment.user?.nickname ?? '粉')
-                        )}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <p className="truncate text-xs font-bold text-ink">
-                            {comment.user?.nickname ?? '站友'}
-                          </p>
-                          <span className="shrink-0 text-[10px] text-muted/70">
-                            {formatDateTime(comment.createdAt)}
-                          </span>
-                        </div>
-                        <p className="mt-1 break-words text-xs leading-relaxed text-muted">
-                          {comment.content}
-                        </p>
-                        {user ? (
-                          <div className="mt-1.5 flex items-center gap-3">
-                            {comment.userId === user.id ? (
-                              <button
-                                type="button"
-                                onClick={() => setDeletingComment(comment)}
-                                disabled={deletingId === comment.id}
-                                className="inline-flex items-center gap-1 text-[10px] text-muted transition-colors hover:text-coral disabled:opacity-60"
-                              >
-                                {deletingId === comment.id ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" />
-                                ) : (
-                                  <Trash2 className="h-3 w-3" />
-                                )}
-                                删除
-                              </button>
-                            ) : reportedIds[comment.id] ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] text-muted/60">
-                                <Flag className="h-3 w-3" />
-                                已举报
-                              </span>
-                            ) : reportingId === comment.id ? (
-                              <span />
+                  {comments.map((comment) => {
+                    const replies = comment.replies ?? [];
+                    const replyCount = comment.replyCount ?? replies.length;
+                    const replying = replyingTo?.id === comment.id;
+                    return (
+                      <div key={comment.id}>
+                        <div className="flex items-start gap-2.5">
+                          <div
+                            className={`flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden border border-white/10 text-[11px] font-black text-white ${gradientFor(comment.user?.nickname ?? comment.id)}`}
+                          >
+                            {comment.user?.avatarUrl ? (
+                              <img
+                                src={comment.user.avatarUrl}
+                                alt=""
+                                className="h-full w-full object-cover"
+                              />
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => openReport(comment)}
-                                className="inline-flex items-center gap-1 text-[10px] text-muted transition-colors hover:text-amber"
-                              >
-                                <Flag className="h-3 w-3" />
-                                举报
-                              </button>
+                              initialOf(comment.user?.nickname ?? '粉')
                             )}
                           </div>
-                        ) : null}
-                        {reportingId === comment.id ? (
-                          <div className="mt-2 rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-                            <textarea
-                              value={reportReason}
-                              onChange={(event) => setReportReason(event.target.value)}
-                              rows={2}
-                              maxLength={200}
-                              placeholder="请填写举报原因（必填），例如人身攻击、广告引流等"
-                              className="input-base resize-none text-xs"
-                            />
-                            <div className="mt-2 flex items-center justify-end gap-2">
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => {
-                                  setReportingId(null);
-                                  setReportReason('');
-                                }}
-                              >
-                                取消
-                              </Button>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                disabled={reportSubmitting || reportReason.trim().length < 2}
-                                loading={reportSubmitting}
-                                onClick={() => void submitReport(comment)}
-                              >
-                                提交举报
-                              </Button>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <p className="truncate text-xs font-bold text-ink">
+                                {comment.user?.nickname ?? '站友'}
+                              </p>
+                              <span className="shrink-0 text-[10px] text-muted/70">
+                                {formatDateTime(comment.createdAt)}
+                              </span>
                             </div>
+                            <p className="mt-1 break-words text-xs leading-relaxed text-muted">
+                              {comment.content}
+                            </p>
+                            <div className="mt-1.5 flex items-center gap-3">
+                              {/* 楼中楼仅一层：回复按钮只出现在顶层评论上 */}
+                              <button
+                                type="button"
+                                onClick={() => openReply(comment)}
+                                className="inline-flex items-center gap-1 text-[10px] text-muted transition-colors hover:text-amber"
+                              >
+                                <Reply className="h-3 w-3" />
+                                回复
+                              </button>
+                              {user ? (
+                                comment.userId === user.id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeletingComment(comment)}
+                                    disabled={deletingId === comment.id}
+                                    className="inline-flex items-center gap-1 text-[10px] text-muted transition-colors hover:text-coral disabled:opacity-60"
+                                  >
+                                    {deletingId === comment.id ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Trash2 className="h-3 w-3" />
+                                    )}
+                                    删除
+                                  </button>
+                                ) : reportedIds[comment.id] ? (
+                                  <span className="inline-flex items-center gap-1 text-[10px] text-muted/60">
+                                    <Flag className="h-3 w-3" />
+                                    已举报
+                                  </span>
+                                ) : reportingId === comment.id ? (
+                                  <span />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReport(comment)}
+                                    className="inline-flex items-center gap-1 text-[10px] text-muted transition-colors hover:text-amber"
+                                  >
+                                    <Flag className="h-3 w-3" />
+                                    举报
+                                  </button>
+                                )
+                              ) : null}
+                            </div>
+                            {reportingId === comment.id ? (
+                              <div className="mt-2 rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+                                <textarea
+                                  value={reportReason}
+                                  onChange={(event) => setReportReason(event.target.value)}
+                                  rows={2}
+                                  maxLength={200}
+                                  placeholder="请填写举报原因（必填），例如人身攻击、广告引流等"
+                                  className="input-base resize-none text-xs"
+                                />
+                                <div className="mt-2 flex items-center justify-end gap-2">
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => {
+                                      setReportingId(null);
+                                      setReportReason('');
+                                    }}
+                                  >
+                                    取消
+                                  </Button>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    disabled={reportSubmitting || reportReason.trim().length < 2}
+                                    loading={reportSubmitting}
+                                    onClick={() => void submitReport(comment)}
+                                  >
+                                    提交举报
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {/* 楼中楼：缩进渲染回复（createdAt asc），回复本身不再提供回复按钮 */}
+                        {replies.length > 0 || replyCount > 50 || replying ? (
+                          <div className="ml-[42px] mt-2 space-y-2.5 border-l-2 border-white/10 pl-3">
+                            {replies.map((reply) => (
+                              <div key={reply.id} className="flex items-start gap-2">
+                                <div
+                                  className={`flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden border border-white/10 text-[10px] font-black text-white ${gradientFor(reply.user?.nickname ?? reply.id)}`}
+                                >
+                                  {reply.user?.avatarUrl ? (
+                                    <img
+                                      src={reply.user.avatarUrl}
+                                      alt=""
+                                      className="h-full w-full object-cover"
+                                    />
+                                  ) : (
+                                    initialOf(reply.user?.nickname ?? '粉')
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-baseline justify-between gap-2">
+                                    <p className="truncate text-[11px] font-bold text-ink">
+                                      {reply.user?.nickname ?? '站友'}
+                                    </p>
+                                    <span className="shrink-0 text-[10px] text-muted/70">
+                                      {formatDateTime(reply.createdAt)}
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 break-words text-xs leading-relaxed text-muted">
+                                    {reply.content}
+                                  </p>
+                                  {user && reply.userId === user.id ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeletingComment(reply)}
+                                      disabled={deletingId === reply.id}
+                                      className="mt-1 inline-flex items-center gap-1 text-[10px] text-muted transition-colors hover:text-coral disabled:opacity-60"
+                                    >
+                                      {deletingId === reply.id ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <Trash2 className="h-3 w-3" />
+                                      )}
+                                      删除
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </div>
+                            ))}
+                            {replyCount > 50 ? (
+                              <p className="text-[10px] text-muted/70">
+                                共 {replyCount} 条回复，仅展示前 50 条
+                              </p>
+                            ) : null}
+                            {replying ? (
+                              <form
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  void submitReply();
+                                }}
+                                className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-[10px] font-bold text-amber">
+                                    回复 @{comment.user?.nickname ?? '站友'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={cancelReply}
+                                    className="text-[10px] text-muted transition-colors hover:text-ink"
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                                <textarea
+                                  value={replyContent}
+                                  onChange={(event) => setReplyContent(event.target.value)}
+                                  rows={2}
+                                  maxLength={MAX_COMMENT_LENGTH}
+                                  disabled={replySubmitting}
+                                  placeholder={`回复 @${comment.user?.nickname ?? '站友'}…`}
+                                  className="input-base mt-1.5 resize-none text-xs"
+                                  aria-label="回复内容"
+                                />
+                                <div className="mt-1.5 flex items-center justify-between gap-2">
+                                  <span className="font-mono text-[10px] text-muted/70">
+                                    {replyContent.trim().length}/{MAX_COMMENT_LENGTH}
+                                  </span>
+                                  <Button
+                                    type="submit"
+                                    size="sm"
+                                    loading={replySubmitting}
+                                    disabled={!replyContent.trim()}
+                                    icon={<SendHorizontal className="h-3.5 w-3.5" />}
+                                  >
+                                    发布回复
+                                  </Button>
+                                </div>
+                              </form>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {hasMoreComments ? (
                     <button
                       type="button"
@@ -491,7 +693,13 @@ export default function GalleryDetailModal({
       <ConfirmDialog
         open={Boolean(deletingComment)}
         title="确定删除这条评论吗？"
-        description="删除后不可恢复。"
+        description={
+          deletingComment &&
+          !deletingComment.parentId &&
+          (deletingComment.replyCount ?? deletingComment.replies?.length ?? 0) > 0
+            ? '删除后不可恢复，其下的回复也会一并删除。'
+            : '删除后不可恢复。'
+        }
         confirmText="删除评论"
         danger
         busy={deletingId === deletingComment?.id}

@@ -240,12 +240,18 @@ export type GalleryCommentRow = Prisma.GalleryCommentGetPayload<{
   include: { user: { select: { uid: true; nickname: true; avatarUrl: true } } };
 }>;
 
-export function serializeGalleryComment(comment: GalleryCommentRow): GalleryCommentItem {
+// extras 仅顶层评论传入：replies（createdAt asc，最多 50 条）与 replyCount（真实总数）
+export function serializeGalleryComment(
+  comment: GalleryCommentRow,
+  extras?: { replies?: GalleryCommentItem[]; replyCount?: number },
+): GalleryCommentItem {
   return {
     id: comment.id,
     content: comment.content,
     createdAt: comment.createdAt.toISOString(),
     userId: comment.userId,
     user: toPublicUploader(comment.user),
+    parentId: comment.parentId ?? null,
+    ...extras,
   };
 }

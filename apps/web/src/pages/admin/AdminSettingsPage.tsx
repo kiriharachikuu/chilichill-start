@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  BellRing,
   Cloud,
   CloudCog,
   HardDrive,
@@ -26,6 +27,7 @@ import {
   type HomeHeroLayout,
   type HomeHeroSettings,
   type MailSettings,
+  type NotificationSettings,
   type RegistrationSettings,
   type SiteSettings,
   type StorageMode,
@@ -373,6 +375,7 @@ export default function AdminSettingsPage() {
       <SiteSettingsCard />
       <RegistrationSettingsCard />
       <MailSettingsCard />
+      <NotificationSettingsCard />
     </div>
   );
 }
@@ -964,6 +967,114 @@ function RegistrationSettingsCard() {
                   {value
                     ? '注册前先向邮箱发送 6 位验证码，防止恶意批量注册'
                     : '注册仅凭邮箱与密码，适合未配置邮件服务的部署'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </Field>
+      <div className="flex items-center justify-end border-t border-white/10 pt-4">
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={saving}
+          icon={saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+          onClick={() => void save()}
+        >
+          {saving ? '保存中…' : '保存设置'}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+// 通知设置：审核结果邮件追发开关（站内通知恒发，不受此开关影响）
+function NotificationSettingsCard() {
+  const toast = useToast();
+  const [reviewResultMailEnabled, setReviewResultMailEnabled] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const fetchSettings = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const res = await api.get<{ item: NotificationSettings }>('/api/admin/settings/notification');
+      setReviewResultMailEnabled(res.item.reviewResultMailEnabled);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchSettings();
+  }, [fetchSettings]);
+
+  const save = useCallback(async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await api.put<{ item: NotificationSettings }>('/api/admin/settings/notification', {
+        reviewResultMailEnabled,
+      });
+      toast.success('通知设置已保存并生效');
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : '保存失败，请稍后再试');
+    } finally {
+      setSaving(false);
+    }
+  }, [saving, reviewResultMailEnabled, toast]);
+
+  if (loading) {
+    return (
+      <Card className="flex items-center justify-center px-4 py-10 text-sm text-muted">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 通知设置加载中…
+      </Card>
+    );
+  }
+  if (failed) {
+    return (
+      <Card className="flex items-center justify-center gap-3 px-4 py-10 text-sm text-muted">
+        通知设置加载失败
+        <Button variant="ghost" size="sm" onClick={() => void fetchSettings()}>
+          重试
+        </Button>
+      </Card>
+    );
+  }
+  return (
+    <Card className="space-y-6 p-5 sm:p-6">
+      <p className="flex items-center gap-2 text-sm font-extrabold text-ink">
+        <BellRing className="h-4 w-4 text-amber" />
+        通知设置
+      </p>
+      <Field
+        label="审核结果邮件"
+        hint="开启后审核通过/驳回将向投稿人追发结果邮件（需邮件服务已配置）；站内通知始终发送，不受此开关影响"
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          {([true, false] as const).map((value) => {
+            const active = reviewResultMailEnabled === value;
+            return (
+              <button
+                key={String(value)}
+                type="button"
+                onClick={() => setReviewResultMailEnabled(value)}
+                className={`flex flex-col items-start gap-2 rounded-xl border px-4 py-3.5 text-left transition ${
+                  active ? 'border-amber/70 bg-amber/10' : 'border-white/10 bg-white/[0.04] hover:border-white/25'
+                }`}
+              >
+                <span className="flex w-full items-center gap-2 text-sm font-extrabold text-ink">
+                  <ShieldCheck className={`h-4 w-4 ${active ? 'text-amber' : 'text-muted'}`} />
+                  {value ? '追发结果邮件' : '仅站内通知'}
+                </span>
+                <span className="text-[11px] leading-snug text-muted">
+                  {value
+                    ? '审核通过/驳回时，除站内通知外再向投稿人邮箱发送一封结果邮件'
+                    : '审核结果只发站内通知，不额外发送邮件（默认）'}
                 </span>
               </button>
             );

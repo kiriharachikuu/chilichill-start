@@ -91,6 +91,7 @@ export function openBadgeRoutes(app: FastifyInstance) {
       actorType: 'OAUTH_APP',
       actorId: appId,
       requestId: body.requestId,
+      log: request.log,
     });
 
     return {

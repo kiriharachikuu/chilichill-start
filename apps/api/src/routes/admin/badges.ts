@@ -207,6 +207,7 @@ export function adminBadgeRoutes(app: FastifyInstance) {
         source: 'ADMIN',
         actorType: 'ADMIN',
         actorId: actor.sub,
+        log: request.log,
       });
 
       await recordAudit({

@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { BadgeGrantSource } from '@spaceport/shared';
 import { HttpError, isUniqueViolation } from '../lib/errors';
 import { prisma } from '../prisma';
+import { notifyBadgeGrantedInBackground } from './notify';
 
 // ===== 勋章发放服务 =====
 // 幂等核心：UserBadge @@unique([badgeId, userId]) 保证一人一勋章仅一条；
@@ -19,6 +20,8 @@ export interface GrantBadgeOptions {
   actorId?: string;
   /** 外部发放幂等键（外部通道必填） */
   requestId?: string;
+  /** 传入时发放成功会发站内通知（注册自动发放不传、不通知） */
+  log?: FastifyBaseLogger;
 }
 
 export interface GrantBadgeResult {
@@ -108,6 +111,10 @@ export async function grantBadge(opts: GrantBadgeOptions): Promise<GrantBadgeRes
       },
     });
     await writeGrantLog({ ...opts, badgeId: badge.id }, 'GRANTED');
+    // 发放成功站内通知（开放接口 / 后台手动）；重复发放与并发重复不发
+    if (opts.source !== 'AUTO_REGISTER' && opts.log) {
+      notifyBadgeGrantedInBackground(opts.userId, badge.name, opts.log);
+    }
     return { granted: true, duplicate: false, grantedAt: created.createdAt.toISOString() };
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;

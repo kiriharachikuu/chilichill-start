@@ -12,6 +12,7 @@
     "db:bootstrap": "tsx prisma/bootstrap.ts",
     "admin:promote": "tsx prisma/promote-admin.ts",
     "badges:backfill": "tsx prisma/backfill-badges.ts",
+    "gallery:backfill-likes": "tsx prisma/backfill-gallery-like-count.ts",
     "uid:fix": "tsx prisma/fix-uid-sequence.ts",
     "db:reset": "prisma migrate reset --force",
     "test": "vitest run",

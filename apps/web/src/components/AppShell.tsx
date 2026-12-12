@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { NavLink, Link, Outlet, useLocation } from 'react-router-dom';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { NavLink, Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Bell,
   CalendarDays,
   LayoutDashboard,
   Users,
@@ -15,9 +16,11 @@ import {
   LogOut,
   Heart,
   Gavel,
+  Search,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { onUnauthorized } from '../lib/api';
+import { useUnreadNotificationCount } from '../lib/useUnreadNotifications';
 import { PERMISSIONS, hasPermission, spaceHref } from '@spaceport/shared';
 import { LoginDialogProvider } from './LoginModal';
 import { useToast } from './Toast';
@@ -42,19 +45,49 @@ const authNavItems: NavItem[] = [
   { to: '/me', label: '我的', english: 'ME', icon: <UserCircle className="h-5 w-5" /> },
 ];
 
+/** 通知铃铛入口：仅登录态渲染，未读数以红底数字角标展示（>99 显示 99+） */
+function NotificationBellLink({ count }: { count: number }) {
+  return (
+    <Link
+      to="/notifications"
+      aria-label={count > 0 ? `通知，${count} 条未读` : '通知'}
+      className="relative flex h-9 w-9 shrink-0 items-center justify-center border border-ink bg-white text-ink transition-colors hover:bg-amber-50"
+    >
+      <Bell className="h-4 w-4" />
+      {count > 0 ? (
+        <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-coral px-1 font-mono text-[9px] font-bold leading-none text-white">
+          {count > 99 ? '99+' : count}
+        </span>
+      ) : null}
+    </Link>
+  );
+}
+
 export default function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const { user, logout, refresh } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const toast = useToast();
+  // 侧栏搜索框输入态：提交后跳转搜索结果页（关键词经 encodeURIComponent 转义）
+  const [searchText, setSearchText] = useState('');
   const isAuthenticated = Boolean(user);
+  // 铃铛未读数：登录即拉取，60s 轮询 + 聚焦刷新 + 已读事件同步，登出清零
+  const unreadCount = useUnreadNotificationCount(user);
   // 后台管理入口：审核组（MODERATOR）及以上可见，与权限配置表 review:view 对齐
   const canAccessAdmin = hasPermission(user?.role, PERMISSIONS.REVIEW_VIEW);
 
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
+
+  // 全站搜索提交：空关键词跳 /search 展示输入引导态
+  const handleSearchSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const keyword = searchText.trim();
+    navigate(keyword ? `/search?q=${encodeURIComponent(keyword)}` : '/search');
+  };
 
   // 401 统一处理：任一业务接口返回 401（JWT 过期）时清理本地登录态并引导重新登录。
   // 匿名状态下的 401（如未登录点赞）不触发，由调用方自行提示；并发 401 两秒内只处理一次。
@@ -103,6 +136,22 @@ export default function AppShell() {
             </div>
           </Link>
         </div>
+
+        {/* 全站搜索入口：回车提交跳转 /search?q= */}
+        <form onSubmit={handleSearchSubmit} role="search" className="border-b border-ink px-4 py-3">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-space-300" />
+            <input
+              type="search"
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              placeholder="搜索群 / 站点 / 作品…"
+              aria-label="全站搜索"
+              maxLength={50}
+              className="h-9 w-full border border-space-200 bg-space-50 pl-9 pr-3 text-xs font-bold text-ink transition-colors placeholder:font-normal placeholder:text-muted focus:border-amber focus:bg-white focus:outline-none"
+            />
+          </div>
+        </form>
 
         <nav className="flex-1 px-0 py-4">
           {navItems.map((item) => (
@@ -194,7 +243,7 @@ export default function AppShell() {
                   )}
                 </div>
               </div>
-              {/* 夜间切换与操作按钮同行：主按钮占满剩余宽度，切换按钮为小方块 */}
+              {/* 通知铃铛 / 夜间切换与操作按钮同行：主按钮占满剩余宽度，其余为小方块 */}
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -204,6 +253,7 @@ export default function AppShell() {
                   <LogOut className="h-3.5 w-3.5" />
                   退出登录
                 </button>
+                <NotificationBellLink count={unreadCount} />
                 <ThemeToggle className="h-9 w-9" />
               </div>
             </div>
@@ -232,6 +282,16 @@ export default function AppShell() {
               Route Board
             </p>
           </Link>
+          {/* 移动端搜索入口：进入搜索页后在页内输入关键词 */}
+          <Link
+            to="/search"
+            aria-label="搜索"
+            className="flex h-9 w-9 shrink-0 items-center justify-center border border-ink bg-white text-ink"
+          >
+            <Search className="h-5 w-5" />
+          </Link>
+          {/* 移动端通知铃铛：仅登录态显示，与桌面侧栏共用未读数 */}
+          {isAuthenticated ? <NotificationBellLink count={unreadCount} /> : null}
           <ThemeToggle />
           <button
             type="button"

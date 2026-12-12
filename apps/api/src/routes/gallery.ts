@@ -1,25 +1,41 @@
 import type { FastifyInstance } from 'fastify';
+import type { Prisma } from '../generated/prisma/client';
 import {
   commentReportSchema,
   galleryCommentSchema,
+  GALLERY_MEDIA_TYPES,
+  GALLERY_SORTS,
+  type GalleryCommentItem,
   type GalleryCommentListResponse,
   type GalleryLikeState,
   type GalleryListResponse,
 } from '@spaceport/shared';
 import { z } from 'zod';
 import { HttpError, isUniqueViolation } from '../lib/errors';
-import { pageParams, pageQuery, pageSizeQuery } from '../lib/query';
+import { optionalEnumQuery, pageParams, pageQuery, pageSizeQuery } from '../lib/query';
 import {
   galleryUploaderSelect,
   serializeGalleryComment,
   serializeGalleryImage,
 } from '../lib/serialize';
 import { requireUser } from '../plugins/auth';
+import {
+  notifyCommentInBackground,
+  notifyLikeReceivedInBackground,
+} from '../services/notify';
 import { assertNotMuted } from '../services/penalty';
 import { notifyCommentReportInBackground } from '../services/qq-bot/notify';
 import { prisma } from '../prisma';
 
+function emptyToUndefined(value: unknown) {
+  return typeof value === 'string' && value.trim() === '' ? undefined : value;
+}
+
 const galleryQuerySchema = z.object({
+  q: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(50).optional()),
+  tag: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(30).optional()),
+  mediaType: optionalEnumQuery(GALLERY_MEDIA_TYPES),
+  sort: z.preprocess(emptyToUndefined, z.enum(GALLERY_SORTS).default('latest')),
   page: pageQuery,
   pageSize: pageSizeQuery(35, 35),
 });
@@ -41,7 +57,7 @@ async function requirePublishedImage(id: string) {
 }
 
 export function publicGalleryRoutes(app: FastifyInstance) {
-  // 瀑布流列表：按创建时间倒序分页；登录用户附带 liked 状态
+  // 瀑布流列表：支持关键词 / 标签 / 类型筛选与最新 / 热门排序；登录用户附带 liked 状态
   app.get('/api/gallery', { preHandler: [app.optionalAuthenticate] }, async (request) => {
     const query = galleryQuerySchema.parse(request.query ?? {});
     const { page, pageSize, skip, take } = pageParams(query.page, query.pageSize, {
@@ -50,11 +66,28 @@ export function publicGalleryRoutes(app: FastifyInstance) {
     });
     const viewerId = request.user?.sub ?? null;
 
+    const where: Prisma.GalleryImageWhereInput = { published: true };
+    if (query.q) {
+      where.OR = [{ title: { contains: query.q } }, { description: { contains: query.q } }];
+    }
+    if (query.tag) {
+      // tags 为 JSON 字符串数组，带引号匹配完整标签，避免「贺图」误命中「贺图册」
+      where.tags = { contains: `"${query.tag}"` };
+    }
+    if (query.mediaType) {
+      where.mediaType = query.mediaType;
+    }
+    // hot：冗余点赞数降序，同分按创建时间倒序；latest：创建时间倒序
+    const orderBy: Prisma.GalleryImageOrderByWithRelationInput[] =
+      query.sort === 'hot'
+        ? [{ likeCount: 'desc' }, { createdAt: 'desc' }]
+        : [{ createdAt: 'desc' }];
+
     const [total, images] = await Promise.all([
-      prisma.galleryImage.count({ where: { published: true } }),
+      prisma.galleryImage.count({ where }),
       prisma.galleryImage.findMany({
-        where: { published: true },
-        orderBy: { createdAt: 'desc' },
+        where,
+        orderBy,
         skip,
         take,
         include: {
@@ -108,7 +141,13 @@ export function publicGalleryRoutes(app: FastifyInstance) {
     async (request) => {
       const userId = requireUser(request).sub;
       const imageId = request.params.id;
-      await requirePublishedImage(imageId);
+      const image = await prisma.galleryImage.findFirst({
+        where: { id: imageId, published: true },
+        select: { id: true, title: true, uploaderId: true },
+      });
+      if (!image) {
+        throw new HttpError(404, 'NOT_FOUND', '作品不存在或未发布');
+      }
 
       const existing = await prisma.galleryLike.findUnique({
         where: { imageId_userId: { imageId, userId } },
@@ -125,13 +164,27 @@ export function publicGalleryRoutes(app: FastifyInstance) {
           }
         }
       } else {
+        let created = false;
         try {
           await prisma.galleryLike.create({ data: { imageId, userId } });
+          created = true;
         } catch (error) {
           // 并发双击可能触发唯一约束冲突，视为已点赞即可
           if (!isUniqueViolation(error)) {
             throw error;
           }
+        }
+        // 仅新增点赞通知作者（取消不发；自赞由服务内跳过）
+        if (created) {
+          notifyLikeReceivedInBackground(
+            {
+              imageId,
+              imageTitle: image.title,
+              uploaderId: image.uploaderId,
+              actorId: userId,
+            },
+            request.log,
+          );
         }
       }
 
@@ -143,6 +196,11 @@ export function publicGalleryRoutes(app: FastifyInstance) {
           select: { id: true },
         }),
       ]);
+      // 同步冗余点赞数字段，供列表热门排序（sort=hot）直接使用
+      await prisma.galleryImage.update({
+        where: { id: imageId },
+        data: { likeCount },
+      });
       const state: GalleryLikeState = { imageId, liked: current !== null, likeCount };
       return state;
     },
@@ -159,10 +217,12 @@ export function publicGalleryRoutes(app: FastifyInstance) {
         maxPageSize: 30,
       });
 
+      // 楼中楼：顶层评论分页（total 为顶层数），回复不占分页位
+      const where = { imageId: request.params.id, parentId: null };
       const [total, comments] = await Promise.all([
-        prisma.galleryComment.count({ where: { imageId: request.params.id } }),
+        prisma.galleryComment.count({ where }),
         prisma.galleryComment.findMany({
-          where: { imageId: request.params.id },
+          where,
           orderBy: { createdAt: 'desc' },
           skip,
           take,
@@ -170,8 +230,43 @@ export function publicGalleryRoutes(app: FastifyInstance) {
         }),
       ]);
 
+      // 一次拉取本页顶层评论的全部回复（createdAt asc），每条顶层最多展示 50 条；
+      // replyCount 用 groupBy 取真实总数，不受截断影响
+      const topIds = comments.map((comment) => comment.id);
+      const [replies, replyCounts] = await Promise.all([
+        prisma.galleryComment.findMany({
+          where: { parentId: { in: topIds } },
+          orderBy: { createdAt: 'asc' },
+          include: { user: { select: galleryUploaderSelect } },
+        }),
+        prisma.galleryComment.groupBy({
+          by: ['parentId'],
+          where: { parentId: { in: topIds } },
+          _count: { _all: true },
+        }),
+      ]);
+      const repliesByParent = new Map<string, GalleryCommentItem[]>();
+      for (const reply of replies) {
+        if (!reply.parentId) {
+          continue;
+        }
+        const list = repliesByParent.get(reply.parentId) ?? [];
+        if (list.length < 50) {
+          list.push(serializeGalleryComment(reply));
+        }
+        repliesByParent.set(reply.parentId, list);
+      }
+      const countByParent = new Map(
+        replyCounts.map((entry) => [entry.parentId, entry._count._all]),
+      );
+
       const response: GalleryCommentListResponse = {
-        items: comments.map((comment) => serializeGalleryComment(comment)),
+        items: comments.map((comment) =>
+          serializeGalleryComment(comment, {
+            replies: repliesByParent.get(comment.id) ?? [],
+            replyCount: countByParent.get(comment.id) ?? 0,
+          }),
+        ),
         total,
         page,
         pageSize,
@@ -187,16 +282,49 @@ export function publicGalleryRoutes(app: FastifyInstance) {
     async (request) => {
       const userId = requireUser(request).sub;
       const imageId = request.params.id;
-      await requirePublishedImage(imageId);
+      const image = await prisma.galleryImage.findFirst({
+        where: { id: imageId, published: true },
+        select: { id: true, title: true, uploaderId: true },
+      });
+      if (!image) {
+        throw new HttpError(404, 'NOT_FOUND', '作品不存在或未发布');
+      }
       const body = galleryCommentSchema.parse(request.body ?? {});
-      // 禁言处罚生效期间禁止发言/评论
+      // 禁言处罚生效期间禁止发言/评论（含回复）
       await assertNotMuted(userId);
 
+      // 楼中楼仅一层：父评论必须存在、属于同一作品且自身为顶层评论
+      let parentAuthorId: string | null = null;
+      if (body.parentId) {
+        const parent = await prisma.galleryComment.findUnique({
+          where: { id: body.parentId },
+          select: { id: true, imageId: true, parentId: true, userId: true },
+        });
+        if (!parent || parent.imageId !== imageId || parent.parentId !== null) {
+          throw new HttpError(400, 'VALIDATION_ERROR', '回复的评论不存在或不可回复');
+        }
+        parentAuthorId = parent.userId;
+      }
+
       const comment = await prisma.galleryComment.create({
-        data: { imageId, userId, content: body.content },
+        data: { imageId, userId, content: body.content, parentId: body.parentId ?? null },
         include: { user: { select: galleryUploaderSelect } },
       });
 
+      // 站内通知（写入成功后 fire-and-forget；失败仅记日志不影响评论）
+      notifyCommentInBackground(
+        {
+          imageId,
+          imageTitle: image.title,
+          uploaderId: image.uploaderId,
+          actorId: userId,
+          parentAuthorId,
+          commentContent: body.content,
+        },
+        request.log,
+      );
+
+      // commentCount 为作品维度全部评论数（含回复）
       const commentCount = await prisma.galleryComment.count({ where: { imageId } });
       return { item: serializeGalleryComment(comment), commentCount };
     },
@@ -210,7 +338,7 @@ export function publicGalleryRoutes(app: FastifyInstance) {
       const userId = requireUser(request).sub;
       const comment = await prisma.galleryComment.findUnique({
         where: { id: request.params.commentId },
-        select: { id: true, userId: true, imageId: true },
+        select: { id: true, userId: true, imageId: true, parentId: true },
       });
       if (!comment) {
         throw new HttpError(404, 'NOT_FOUND', '评论不存在或已删除');
@@ -219,13 +347,28 @@ export function publicGalleryRoutes(app: FastifyInstance) {
         throw new HttpError(403, 'FORBIDDEN', '只能删除自己发布的评论');
       }
 
+      // 删除顶层评论时级联删除其全部回复；回复上的待处理举报一并标记已处理
+      const replyIds =
+        comment.parentId === null
+          ? (
+              await prisma.galleryComment.findMany({
+                where: { parentId: comment.id },
+                select: { id: true },
+              })
+            ).map((reply) => reply.id)
+          : [];
+      const removedIds = [comment.id, ...replyIds];
+
       // 评论删除的同时把关联举报标记为已处理（评论已删除，无需再人工跟进）
       // 必须先 updateMany 再 delete：外键为 SetNull，先删评论会把 commentId 置空导致匹配不到举报
       await prisma.$transaction([
         prisma.commentReport.updateMany({
-          where: { commentId: comment.id, status: 'PENDING' },
+          where: { commentId: { in: removedIds }, status: 'PENDING' },
           data: { status: 'RESOLVED', handledAt: new Date() },
         }),
+        ...(replyIds.length > 0
+          ? [prisma.galleryComment.deleteMany({ where: { parentId: comment.id } })]
+          : []),
         prisma.galleryComment.delete({ where: { id: comment.id } }),
       ]);
 

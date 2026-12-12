@@ -18,6 +18,19 @@ const BANNED_UID = 900231;
 
 const BADGE_KEYS = ['ext-test', 'ext-b', 'ext-reg', 'ext-off'];
 
+// 后台任务为 fire-and-forget：轮询等待条件成立（支持 async 条件查库）
+async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await condition())) {
+    if (Date.now() > deadline) {
+      throw new Error('waitFor 超时：后台通知任务未执行');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 describe('外部勋章发放接口', () => {
   let app: FastifyInstance;
   let userId: string;
@@ -230,5 +243,25 @@ describe('外部勋章发放接口', () => {
     // 其他应用不受影响
     const otherApp = await grantByClient(appA, { badgeKey: 'ext-test', requestId: 'req-rate-other', uid: USER_UID });
     expect(otherApp.statusCode, otherApp.body).toBe(200);
+  });
+
+  it('发放成功产生站内通知；幂等重放不重复通知', async () => {
+    const where = { userId, type: 'BADGE_GRANTED', content: '恭喜获得勋章「外部测试勋章」' } as const;
+    await waitFor(async () => (await prisma.notification.count({ where })) === 1);
+    const notification = await prisma.notification.findFirst({ where });
+    expect(notification).toMatchObject({ linkUrl: `/space/${USER_UID}?tab=badges`, readAt: null });
+    // 令牌通道发放的勋章同样只有一条通知（前面多次幂等重复不叠加）
+    expect(
+      await prisma.notification.count({
+        where: { userId, type: 'BADGE_GRANTED', content: '恭喜获得勋章「令牌通道勋章」' },
+      }),
+    ).toBe(1);
+
+    // 同 requestId 重放：幂等回放且不新增通知
+    const replay = await grantByClient(appA, { badgeKey: 'ext-test', requestId: 'req-00000001', uid: USER_UID });
+    expect(replay.statusCode, replay.body).toBe(200);
+    expect(replay.json<OpenBadgeGrantResponse>()).toMatchObject({ granted: false, duplicate: true });
+    await sleep(100);
+    expect(await prisma.notification.count({ where })).toBe(1);
   });
 });

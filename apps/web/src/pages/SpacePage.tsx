@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Award, CalendarDays, Globe2, Images, MapPin, Search, Sparkles, UsersRound, type LucideIcon } from 'lucide-react';
 import {
   type BadgeWallItem,
@@ -27,15 +27,25 @@ import SiteCard from '../components/SiteCard';
 
 const PAGE_SIZE = 12;
 
+// 合法页签键值：与通知 linkUrl 的 /space/<uid>?tab=badges 口径一致
+const TAB_KEYS = ['groups', 'sites', 'gallery', 'badges'];
+
 export default function SpacePage() {
   const { uid } = useParams<{ uid: string }>();
   const { likePendingIds, resolveLike, toggleLike, handleCommentCountChange, commentCounts, reset } =
     useGalleryInteractions();
   const toast = useToast();
+  // 页签初始化自 ?tab=，非法值回退默认（首个有内容的页签）
+  const [params, setParams] = useSearchParams();
+  const urlTab = params.get('tab');
+  const initialTab = urlTab && TAB_KEYS.includes(urlTab) ? urlTab : null;
+  // uid 切换时在 effect 内读取最新 URL 页签；用 ref 避免把 params 放进依赖引发重复请求
+  const urlTabRef = useRef(initialTab);
+  urlTabRef.current = initialTab;
   const [data, setData] = useState<SpaceResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
-  const [tab, setTab] = useState<string | null>(null);
+  const [tab, setTab] = useState<string | null>(initialTab);
   const [page, setPage] = useState(1);
   const [items, setItems] = useState<SpaceResourceItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -51,7 +61,7 @@ export default function SpacePage() {
     setLoading(true);
     setFailed(false);
     setData(null);
-    setTab(null);
+    setTab(urlTabRef.current);
     setPage(1);
     setItems([]);
     setTotal(0);
@@ -150,6 +160,10 @@ export default function SpacePage() {
     setItems([]);
     setTotal(0);
     setItemsLoading(key !== 'badges');
+    // 页签切换写 URL（replace 不产生历史记录），刷新/分享保持当前页签
+    const next = new URLSearchParams(params);
+    next.set('tab', key);
+    setParams(next, { replace: true });
   };
 
   // 图片实际加载后上报真实尺寸，修正瀑布流占位高度

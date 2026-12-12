@@ -40,6 +40,21 @@ const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage'));
 const AdminOAuthAppsPage = lazy(() => import('./pages/admin/AdminOAuthAppsPage'));
 const AdminBadgesPage = lazy(() => import('./pages/admin/AdminBadgesPage'));
 
+// 方向一新增页面：懒加载拆分首屏体积
+const SearchPage = lazy(() => import('./pages/SearchPage'));
+const TagPage = lazy(() => import('./pages/TagPage'));
+
+// 方向二：通知中心（铃铛入口，登录后可见）
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
+
+// 懒加载页面的占位骨架
+const pageFallback = (
+  <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+    <div className="h-16 animate-pulse rounded-2xl border border-white/8 bg-white/[0.03]" />
+    <div className="h-64 animate-pulse rounded-2xl border border-white/8 bg-white/[0.03]" />
+  </div>
+);
+
 // ===== 首屏 boot 层控制 =====
 // 计时起点为 JS 模块初始化（HTML 静态层在此之前已由纯 CSS 播放）
 const BOOT_START = Date.now();
@@ -96,6 +111,30 @@ export default function App() {
               <Route path="activities/:id" element={<ActivityDetailPage />} />
               <Route path="gallery" element={<GalleryPage />} />
               <Route path="gallery/submit" element={<Navigate to="/submit?tab=gallery" replace />} />
+              <Route
+                path="search"
+                element={
+                  <Suspense fallback={pageFallback}>
+                    <SearchPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="tag/:slug"
+                element={
+                  <Suspense fallback={pageFallback}>
+                    <TagPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="notifications"
+                element={
+                  <Suspense fallback={pageFallback}>
+                    <NotificationsPage />
+                  </Suspense>
+                }
+              />
               <Route path="submit" element={<SubmitPage />} />
               <Route path="me" element={<MePage />} />
               <Route path="space/:uid" element={<SpacePage />} />

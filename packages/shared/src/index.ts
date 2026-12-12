@@ -539,8 +539,15 @@ export interface GalleryCommentItem {
   createdAt: string;
   userId: string;
   user: PublicUploader | null;
+  // null 表示顶层评论；回复指向顶层评论 id
+  parentId: string | null;
+  // 仅顶层评论携带：回复按 createdAt asc，最多 50 条（超出截断，真实总数看 replyCount）
+  replies?: GalleryCommentItem[];
+  // 仅顶层评论携带：回复真实总数（不受 50 条截断影响）
+  replyCount?: number;
 }
 
+// 评论列表：顶层评论分页（total 为顶层数）；作品维度 commentCount 仍计全部（含回复）
 export interface GalleryCommentListResponse extends Paginated<GalleryCommentItem> {
   hasMore: boolean;
 }
@@ -607,6 +614,8 @@ export type GallerySubmissionPayload = z.infer<typeof gallerySubmissionPayloadSc
 
 export const galleryCommentSchema = z.object({
   content: z.string().trim().min(1, '评论不能为空').max(200, '评论最多 200 个字'),
+  // 楼中楼（仅一层）：回复顶层评论时携带其 id；回复的回复直接 400
+  parentId: z.string().trim().min(1).max(40).optional(),
 });
 export type GalleryCommentInput = z.infer<typeof galleryCommentSchema>;
 
@@ -804,11 +813,26 @@ export const penaltyRevokeSchema = z.object({
 export type PenaltyRevokeInput = z.infer<typeof penaltyRevokeSchema>;
 
 // ─── 站内系统通知（处罚触发 / 撤销等） ────────────────────────────────────────
-export const NOTIFICATION_TYPES = ['PENALTY', 'PENALTY_REVOKED'] as const;
+export const NOTIFICATION_TYPES = [
+  'PENALTY',
+  'PENALTY_REVOKED',
+  'SUBMISSION_APPROVED',
+  'SUBMISSION_REJECTED',
+  'COMMENT_REPLY',
+  'COMMENT_RECEIVED',
+  'LIKE_RECEIVED',
+  'BADGE_GRANTED',
+] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
   PENALTY: '处罚通知',
   PENALTY_REVOKED: '处罚撤销通知',
+  SUBMISSION_APPROVED: '投稿通过',
+  SUBMISSION_REJECTED: '投稿驳回',
+  COMMENT_REPLY: '评论被回复',
+  COMMENT_RECEIVED: '收到评论',
+  LIKE_RECEIVED: '收到点赞',
+  BADGE_GRANTED: '获得勋章',
 };
 
 export interface NotificationItem {
@@ -816,6 +840,8 @@ export interface NotificationItem {
   type: NotificationType;
   title: string;
   content: string;
+  // 站内相对跳转路径；历史通知为 null，前端按类型给默认跳转
+  linkUrl: string | null;
   readAt: string | null;
   createdAt: string;
 }
@@ -1434,4 +1460,102 @@ export interface OpenBadgeGrantResponse {
   duplicate: boolean;
   badgeKey: string;
   grantedAt: string;
+}
+
+// ─── 全站搜索（/api/search）──────────────────────────────────────────────────
+
+export const SEARCH_DOMAINS = ['groups', 'sites', 'gallery', 'activities'] as const;
+export type SearchDomain = (typeof SEARCH_DOMAINS)[number];
+
+// 各域搜索结果为轻量卡片字段白名单（详情走各自详情接口）
+export interface SearchGroupItem {
+  id: string;
+  name: string;
+  groupNumber: string | null;
+  regionCode: RegionCode | null;
+  coverUrl: string | null;
+}
+
+export interface SearchSiteItem {
+  id: string;
+  title: string;
+  url: string;
+  coverUrl: string | null;
+}
+
+export interface SearchGalleryItem {
+  id: string;
+  title: string | null;
+  imageUrl: string;
+  likeCount: number;
+}
+
+export interface SearchActivityItem {
+  id: string;
+  title: string;
+  coverUrl: string | null;
+  description: string | null;
+  linkUrl: string | null;
+}
+
+export interface SearchDomainResult<T> {
+  total: number;
+  items: T[];
+}
+
+export interface SearchResponse {
+  query: string;
+  domains: {
+    groups: SearchDomainResult<SearchGroupItem>;
+    sites: SearchDomainResult<SearchSiteItem>;
+    gallery: SearchDomainResult<SearchGalleryItem>;
+    activities: SearchDomainResult<SearchActivityItem>;
+  };
+}
+
+// ─── 画廊列表筛选与排序 ──────────────────────────────────────────────────────
+
+// latest 最新（createdAt desc）/ hot 热门（likeCount desc，同分按 createdAt desc）
+export const GALLERY_SORTS = ['latest', 'hot'] as const;
+export type GallerySort = (typeof GALLERY_SORTS)[number];
+
+export interface GalleryListQuery {
+  q?: string;
+  tag?: string;
+  mediaType?: GalleryMediaType;
+  sort?: GallerySort;
+  page?: number;
+  pageSize?: number;
+}
+
+// ─── 标签聚合页（/api/tags/:slug/overview）───────────────────────────────────
+
+export interface TagOverviewResponse {
+  tag: Pick<Tag, 'id' | 'name' | 'slug' | 'color' | 'scope'>;
+  groups: SearchDomainResult<Group>;
+  sites: SearchDomainResult<Site>;
+  gallery: SearchDomainResult<GalleryImage>;
+}
+
+// ─── 通知中心（P0 方向二）────────────────────────────────────────────────────
+
+// GET /api/users/me/notifications/unread-count
+export interface NotificationUnreadCountResponse {
+  count: number;
+}
+
+// POST /api/users/me/notifications/read-all（幂等：重复调用 updated 为 0）
+export interface NotificationReadAllResponse {
+  updated: number;
+}
+
+// ─── 通知相关系统设置（SystemSetting key: notification）──────────────────────
+
+// 审核结果邮件开关：默认关闭；开启后审核通过/驳回且邮件服务已配置时追发结果邮件
+export const notificationSettingsSchema = z.object({
+  reviewResultMailEnabled: z.boolean({ error: '请选择是否开启审核结果邮件通知' }),
+});
+
+export interface NotificationSettings {
+  reviewResultMailEnabled: boolean;
 }

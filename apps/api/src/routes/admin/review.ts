@@ -10,6 +10,7 @@ import { getEntity } from '../../modules/entities';
 import type { AuthUser } from '../../plugins/auth';
 import { requireUser } from '../../plugins/auth';
 import { prisma } from '../../prisma';
+import { notifySubmissionReviewedInBackground } from '../../services/notify';
 import { cleanupRejectedSubmissionFiles } from '../../services/submission-cleanup';
 import {
   notifyNewGroupInBackground,
@@ -61,12 +62,33 @@ interface BatchResult {
  * 通过单条投稿（认领 → 落库 → 审计），单条接口与批量接口共用。
  * 返回内容落库后的 targetId；内部异常会向上抛出（批量场景逐条捕获）。
  */
+/** 从 payload 提取投稿标题（title/name 字段）；解析失败兜底空串，不影响审核主流程 */
+function payloadTitle(payload: unknown): string {
+  if (payload && typeof payload === 'object') {
+    const record = payload as Record<string, unknown>;
+    const value = record.title ?? record.name;
+    if (typeof value === 'string') {
+      return value;
+    }
+  }
+  return '';
+}
+
+function safePayloadTitle(payload: string): string {
+  try {
+    return payloadTitle(JSON.parse(payload));
+  } catch {
+    return '';
+  }
+}
+
 async function approveOne(
   id: string,
   user: AuthUser,
-  payloadOverride?: Record<string, unknown>,
+  payloadOverride: Record<string, unknown> | undefined,
+  log: FastifyInstance['log'],
 ): Promise<{ targetId: string; entityType: string; mode: string }> {
-  return prisma.$transaction(async (tx) => {
+  const approved = await prisma.$transaction(async (tx) => {
     const submission = await tx.submission.findUnique({ where: { id } });
     if (!submission) {
       throw new HttpError(404, 'NOT_FOUND', '投稿不存在');
@@ -122,8 +144,28 @@ async function approveOne(
       tx,
     );
 
-    return { targetId: applied.targetId, entityType: submission.entityType, mode: submission.mode };
+    return {
+      targetId: applied.targetId,
+      entityType: submission.entityType,
+      mode: submission.mode,
+      submitterId: submission.submitterId,
+      title: payloadTitle(rawPayload),
+    };
   });
+
+  // 站内通知 + 可选审核结果邮件（事务提交后 fire-and-forget；单条与批量共用此路径）
+  notifySubmissionReviewedInBackground(
+    {
+      submitterId: approved.submitterId,
+      reviewerId: user.sub,
+      approved: true,
+      entityType: approved.entityType,
+      title: approved.title,
+      targetId: approved.targetId,
+    },
+    log,
+  );
+  return { targetId: approved.targetId, entityType: approved.entityType, mode: approved.mode };
 }
 
 /** 驳回单条投稿（认领 → 审计 → 清理文件），单条接口与批量接口共用 */
@@ -168,6 +210,20 @@ async function rejectOne(id: string, user: AuthUser, reviewNote: string, log: Fa
 
     return found;
   });
+
+  // 站内通知 + 可选审核结果邮件（事务提交后 fire-and-forget；单条与批量共用此路径）
+  notifySubmissionReviewedInBackground(
+    {
+      submitterId: submission.submitterId,
+      reviewerId: user.sub,
+      approved: false,
+      entityType: submission.entityType,
+      title: safePayloadTitle(submission.payload),
+      targetId: submission.targetId,
+      reviewNote,
+    },
+    log,
+  );
 
   // CREATE 投稿被驳回视为垃圾信号：清理其上传文件（best-effort，不影响驳回结果）
   await cleanupRejectedSubmissionFiles(submission, log);
@@ -329,7 +385,7 @@ export function adminReviewRoutes(app: FastifyInstance) {
       const body = approveSchema.parse(request.body ?? {});
       const id = request.params.id;
 
-      const approved = await approveOne(id, user, body.payloadOverride);
+      const approved = await approveOne(id, user, body.payloadOverride, request.log);
       notifyApprovedCreateInBackground(approved.entityType, approved.mode, approved.targetId, request.log);
       const targetId = approved.targetId;
       const detail = await loadSubmissionDetail(id);
@@ -363,7 +419,7 @@ export function adminReviewRoutes(app: FastifyInstance) {
     for (const id of ids) {
       try {
         if (body.action === 'approve') {
-          const approved = await approveOne(id, user);
+          const approved = await approveOne(id, user, undefined, request.log);
           approvedCreates.push(approved);
           const targetId = approved.targetId;
           result.succeeded.push({ id, targetId });

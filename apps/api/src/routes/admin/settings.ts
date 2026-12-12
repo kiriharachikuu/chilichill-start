@@ -4,10 +4,12 @@ import {
   STORAGE_SECRET_KEEP,
   homeHeroSettingsSchema,
   mailSettingsSchema,
+  notificationSettingsSchema,
   registrationSettingsSchema,
   siteSettingsSchema,
   storageSettingsSchema,
   type HomeHeroSettings,
+  type NotificationSettings,
   type RegistrationSettings,
   type SiteSettings,
   type StorageSettings,
@@ -18,6 +20,10 @@ import {
   saveStoredMailSettings,
   type StoredMailSettings,
 } from '../../services/mail/settings';
+import {
+  getStoredNotificationSettings,
+  saveStoredNotificationSettings,
+} from '../../services/notification-settings';
 import {
   getStoredRegistrationSettings,
   saveStoredRegistrationSettings,
@@ -170,6 +176,19 @@ export function adminSettingsRoutes(app: FastifyInstance) {
   app.put('/api/admin/settings/registration', { preHandler: [app.requireAdmin] }, async (request) => {
     const input = registrationSettingsSchema.parse(request.body ?? {});
     const item: RegistrationSettings = await saveStoredRegistrationSettings(input);
+    return { item };
+  });
+
+  // ---- 通知设置（审核结果邮件开关，默认关闭）----
+
+  app.get('/api/admin/settings/notification', { preHandler: [app.requireAdmin] }, async () => {
+    const item = await getStoredNotificationSettings();
+    return { item };
+  });
+
+  app.put('/api/admin/settings/notification', { preHandler: [app.requireAdmin] }, async (request) => {
+    const input = notificationSettingsSchema.parse(request.body ?? {});
+    const item: NotificationSettings = await saveStoredNotificationSettings(input);
     return { item };
   });
 
