@@ -10,7 +10,11 @@ import { getEntity } from '../../modules/entities';
 import type { AuthUser } from '../../plugins/auth';
 import { requireUser } from '../../plugins/auth';
 import { prisma } from '../../prisma';
-import { notifySubmissionReviewedInBackground } from '../../services/notify';
+import { evaluateBehaviorBadgesInBackground } from '../../services/badges';
+import {
+  notifyFollowersNewWorkInBackground,
+  notifySubmissionReviewedInBackground,
+} from '../../services/notify';
 import { cleanupRejectedSubmissionFiles } from '../../services/submission-cleanup';
 import {
   notifyNewGroupInBackground,
@@ -165,6 +169,12 @@ async function approveOne(
     },
     log,
   );
+  // 行为勋章：投稿过审计入投稿达标（fire-and-forget，失败不影响审核）
+  evaluateBehaviorBadgesInBackground(approved.submitterId, 'SUBMISSION_APPROVED', log);
+  // 关注动态：画廊投稿过审视为发布新作品，通知作者粉丝（管理员直发不走此路径）
+  if (approved.entityType === 'GALLERY' && approved.mode === 'CREATE' && approved.targetId) {
+    notifyFollowersNewWorkInBackground(approved.submitterId, approved.targetId, approved.title, log);
+  }
   return { targetId: approved.targetId, entityType: approved.entityType, mode: approved.mode };
 }
 

@@ -1,9 +1,11 @@
 import { useCallback, type MouseEvent, type ReactNode } from 'react';
 import {
   AlertTriangle,
+  Award,
   BookOpen,
   ChevronRight,
   CircleHelp,
+  Database,
   Download,
   ExternalLink,
   FileCode2,
@@ -22,7 +24,7 @@ import { buttonClass } from '../components/Button';
 // SDK 下载产物路径（构建时由 public/ 原样拷贝，无需打包）
 const SDK_URL = '/sdk/spaceport-open-sdk.js';
 const DEMO_URL = 'https://oauth-demo.chikuu.top/';
-const SDK_VERSION = 'v1.0.0';
+const SDK_VERSION = 'v1.1.0';
 const OAUTH_CODE_TTL = '10 分钟';
 const OAUTH_TOKEN_TTL = '7 天';
 
@@ -32,6 +34,8 @@ const TOC = [
   { id: 'quickstart', label: '快速开始' },
   { id: 'flow', label: '接入流程' },
   { id: 'api', label: '接口文档' },
+  { id: 'badges', label: '勋章发放' },
+  { id: 'open-data', label: '公开数据 API' },
   { id: 'errors', label: '错误码' },
   { id: 'sdk', label: 'SDK 参考' },
   { id: 'examples', label: '完整示例' },
@@ -197,7 +201,7 @@ export default function DevelopersPage() {
       <SectionHeading
         eyebrow="Open Platform"
         title="空间站开放平台"
-        description="其他网站可接入空间站通行证，实现「使用空间站通行证登录」。基于标准 OAuth2 授权码模式，用户逐次确认授权，第三方仅获取基础信息。"
+        description="其他网站可接入空间站通行证，实现「使用空间站通行证登录」，并可发放外部勋章、读取公开群组/站点/画廊数据。基于标准 OAuth2 授权码模式，用户逐次确认授权，第三方仅获取授权范围内的信息。"
         action={
           <div className="flex flex-wrap items-center gap-2">
             <a href={SDK_URL} download className={buttonClass({ variant: 'secondary', size: 'sm' })}>
@@ -258,7 +262,7 @@ export default function DevelopersPage() {
             <div className="space-y-1.5 pt-1">
               <p className="flex items-start gap-2 text-xs">
                 <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber" />
-                <span><strong className="text-ink">最小化信息：</strong>授权范围固定为基础信息（用户 ID、uid、昵称、头像），不提供邮箱等隐私字段。</span>
+                <span><strong className="text-ink">最小化信息：</strong>默认授权范围 basic 仅含基础信息（用户 ID、uid、昵称、头像）；用户额外勾选 badges 后可读取其勋章列表。不提供邮箱等隐私字段。</span>
               </p>
               <p className="flex items-start gap-2 text-xs">
                 <UserCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber" />
@@ -369,7 +373,7 @@ const { user } = await SpaceportOpen.fetchUserInfo({
                 { name: 'client_id', type: 'string', required: '是', desc: '后台分配的应用标识，格式 sp_ 前缀' },
                 { name: 'redirect_uri', type: 'string', required: '是', desc: '回调地址，必须与白名单中某一项完全一致（建议 URL 编码）' },
                 { name: 'state', type: 'string', required: '是', desc: '随机字符串（建议 ≥32 字符），防 CSRF；授权后原样回传，接入方必须校验' },
-                { name: 'scope', type: 'string', required: '否', desc: '授权范围，默认 basic（当前唯一取值）' },
+                { name: 'scope', type: 'string', required: '否', desc: '授权范围，空格分隔：basic（基础信息，默认）、badges（勋章列表）。如 basic badges；用户在授权页逐项确认' },
               ]}
               response={`用户确认授权后 302 跳回：
 https://your-site.example.com/auth/callback?code=<授权码>&state=<原样回传>
@@ -411,7 +415,8 @@ https://your-site.example.com/auth/callback?error=access_denied&state=<原样回
             >
               <p className="text-xs">
                 说明：<InlineCode>expires_in</InlineCode> 单位为秒（{OAUTH_TOKEN_TTL}）；
-                <InlineCode>user</InlineCode> 已随令牌一次返回，接入方可直接使用，无需再调 userinfo。
+                <InlineCode>user</InlineCode> 已随令牌一次返回，接入方可直接使用，无需再调 userinfo；
+                <InlineCode>scope</InlineCode> 反映用户实际授权的范围（如 <InlineCode>basic badges</InlineCode>）。
               </p>
             </Endpoint>
 
@@ -419,7 +424,13 @@ https://your-site.example.com/auth/callback?error=access_denied&state=<原样回
               method="GET"
               path="/api/oauth/userinfo"
               title="读取用户基础信息（服务端调用）"
-              desc={<p>使用访问令牌读取当前授权用户的基础信息。令牌过期、应用被禁用或通行证状态异常时返回 401。</p>}
+              desc={
+                <p>
+                  使用访问令牌读取当前授权用户的基础信息。令牌过期、应用被禁用或通行证状态异常时返回 401。
+                  令牌 scope 含 <InlineCode>badges</InlineCode> 时额外返回勋章列表；仅 <InlineCode>basic</InlineCode> 时无{' '}
+                  <InlineCode>badges</InlineCode> 字段。
+                </p>
+              }
               params={[
                 {
                   name: 'Authorization',
@@ -428,13 +439,27 @@ https://your-site.example.com/auth/callback?error=access_denied&state=<原样回
                   desc: '格式：Bearer <access_token>',
                 },
               ]}
-              response={`{
+              response={`// scope = basic
+{
   "user": {
     "id": "cuid",
     "uid": 100001,
     "nickname": "昵称",
     "avatarUrl": "头像地址或 null"
   }
+}
+
+// scope 含 badges 时额外返回：
+{
+  "user": { "id": "cuid", "uid": 100001, "nickname": "昵称", "avatarUrl": null },
+  "badges": [
+    {
+      "key": "fan-site-2026",
+      "name": "粉丝站建设者",
+      "icon": "图标地址",
+      "grantedAt": "2026-01-01T00:00:00.000Z"
+    }
+  ]
 }`}
             />
 
@@ -443,6 +468,274 @@ https://your-site.example.com/auth/callback?error=access_denied&state=<原样回
               <InlineCode>uid</InlineCode> 为 6 位数字对外编号（个人空间地址 <InlineCode>/space/:uid</InlineCode>）；
               接入方应以 <InlineCode>id</InlineCode> 作为用户唯一键。
             </p>
+          </DocSection>
+
+          {/* ===== 勋章发放 ===== */}
+          <DocSection id="badges" icon={<Award className="h-4 w-4 text-amber" />} title="勋章发放">
+            <p>
+              接入应用可为用户发放<strong className="text-ink">外部类勋章</strong>（如「粉丝站建设者」），作为对社区贡献的回馈。
+              应用需联系站长在后台开通「勋章发放」权限（badgeGrantEnabled），且只能发放启用中的外部类勋章；注册类勋章由系统自动发放，不可通过本接口发放。
+            </p>
+            <Endpoint
+              method="POST"
+              path="/api/open/badges/grant"
+              title="发放勋章（双通道鉴权，二选一）"
+              desc={
+                <div className="space-y-1.5">
+                  <p>
+                    <strong className="text-ink">通道 A（应用凭证，服务端调用）：</strong>
+                    请求头携带 <InlineCode>X-Client-Id</InlineCode> / <InlineCode>X-Client-Secret</InlineCode>，body 必须携带目标用户{' '}
+                    <InlineCode>uid</InlineCode>，可给任意用户发放。
+                  </p>
+                  <p>
+                    <strong className="text-ink">通道 B（用户令牌）：</strong>
+                    请求头携带 <InlineCode>Authorization: Bearer &lt;access_token&gt;</InlineCode>，只能给令牌本人发放，
+                    <InlineCode>uid</InlineCode> 可省略（若携带必须与令牌用户一致）。
+                  </p>
+                  <p className="text-xs">
+                    本接口按应用维度限流（60 次/分钟，超限返回 429 <InlineCode>GRANT_RATE_LIMIT</InlineCode>）。
+                  </p>
+                </div>
+              }
+              params={[
+                { name: 'uid', type: 'number', required: '通道 A 必填', desc: '目标用户 6 位数字 uid；通道 B 可省略，只能为令牌本人' },
+                { name: 'badgeKey', type: 'string', required: '是', desc: '勋章 key，需为启用中的外部类勋章' },
+                { name: 'requestId', type: 'string', required: '是', desc: '幂等请求号（按应用维度唯一），建议使用业务单号；重复请求返回 duplicate:true，不会重复发放' },
+              ]}
+              response={`{
+  "granted": true,
+  "duplicate": false,
+  "badgeKey": "fan-site-2026",
+  "grantedAt": "2026-01-01T00:00:00.000Z"
+}
+
+// 同一 requestId 重放时：
+{ "granted": true, "duplicate": true, "badgeKey": "fan-site-2026", "grantedAt": "..." }`}
+            />
+            <CodeBlock title="curl 示例（通道 A：应用凭证）">{`curl -X POST https://<空间站域名>/api/open/badges/grant \\
+  -H "X-Client-Id: sp_xxxxxxxxxxxxxxxx" \\
+  -H "X-Client-Secret: $SPACEPORT_CLIENT_SECRET" \\
+  -H "Content-Type: application/json" \\
+  -d '{"uid":100001,"badgeKey":"fan-site-2026","requestId":"order-42"}'`}</CodeBlock>
+            <CodeBlock title="curl 示例（通道 B：用户令牌）">{`curl -X POST https://<空间站域名>/api/open/badges/grant \\
+  -H "Authorization: Bearer <access_token>" \\
+  -H "Content-Type: application/json" \\
+  -d '{"badgeKey":"fan-site-2026","requestId":"order-42"}'`}</CodeBlock>
+            <CodeBlock title="SDK 示例（通道 A：服务端，uid 必填）">{`const SpaceportOpen = require('./spaceport-open-sdk.js');
+
+const result = await SpaceportOpen.grantBadge({
+  apiBase: 'https://<空间站域名>',
+  clientId: 'sp_xxxxxxxxxxxxxxxx',
+  clientSecret: process.env.SPACEPORT_CLIENT_SECRET, // 只放服务端
+  uid: 100001,
+  badgeKey: 'fan-site-2026',
+  requestId: 'order-42', // 幂等号：重试安全，重放返回 duplicate:true
+});
+// result = { granted, duplicate, badgeKey, grantedAt }`}</CodeBlock>
+            <CodeBlock title="SDK 示例（通道 B：用户令牌，uid 可省略）">{`const result = await SpaceportOpen.grantBadge({
+  apiBase: 'https://<空间站域名>',
+  accessToken: token.access_token, // 只能给令牌本人发放
+  badgeKey: 'fan-site-2026',
+  requestId: 'order-42',
+});`}</CodeBlock>
+            <p className="flex items-start gap-2 text-xs">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber" />
+              <span>
+                <strong className="text-ink">幂等说明：</strong>
+                <InlineCode>requestId</InlineCode> 按应用维度唯一。网络超时后用同一 requestId 重试是安全的：
+                若首次已成功，重放返回 <InlineCode>duplicate:true</InlineCode> 与首次的发放时间，不会重复发放；
+                请为每次「新的发放意图」生成新的 requestId。
+              </span>
+            </p>
+          </DocSection>
+
+          {/* ===== 公开数据 API ===== */}
+          <DocSection id="open-data" icon={<Database className="h-4 w-4 text-amber" />} title="公开数据 API">
+            <p>
+              只读接口，供接入方在自己的站点展示空间站的公开内容（找群、站点导航、画廊）。
+              <strong className="text-ink">仅支持应用凭证通道</strong>：请求头携带 <InlineCode>X-Client-Id</InlineCode> /{' '}
+              <InlineCode>X-Client-Secret</InlineCode>，因此只能在服务端调用——client_secret 绝不能出现在浏览器。
+              只返回<strong className="text-ink">已发布</strong>内容。
+            </p>
+            <p className="text-xs">
+              按应用限流 <strong className="text-ink">120 次/分钟</strong>（三个端点共享额度），超限返回 429{' '}
+              <InlineCode>OPEN_DATA_RATE_LIMIT</InlineCode>（响应含 retryAfterSeconds）。
+              分页参数通用：<InlineCode>page</InlineCode> 默认 1；<InlineCode>pageSize</InlineCode> 1–50，默认 20。
+              错误响应统一为 <InlineCode>{'{"error": {"code": "...", "message": "..."}}'}</InlineCode>。
+            </p>
+
+            <Endpoint
+              method="GET"
+              path="/api/open/groups"
+              title="公开群组列表（找群）"
+              desc={<p>返回已发布群组，支持地区、类型、标签与关键词筛选。</p>}
+              params={[
+                { name: 'page', type: 'number', required: '否', desc: '页码，默认 1' },
+                { name: 'pageSize', type: 'number', required: '否', desc: '每页条数，1–50，默认 20' },
+                { name: 'regionCode', type: 'string', required: '否', desc: '行政区划代码，如 440100' },
+                { name: 'type', type: 'string', required: '否', desc: '群类型筛选' },
+                { name: 'tag', type: 'string', required: '否', desc: '标签 slug 筛选' },
+                { name: 'q', type: 'string', required: '否', desc: '关键词搜索（群名/简介等）' },
+              ]}
+              response={`{
+  "page": 1,
+  "pageSize": 20,
+  "total": 42,
+  "items": [
+    {
+      "id": "cuid",
+      "name": "厚嘴唇 Minecraft 交流群",
+      "platform": "QQ",
+      "groupNumber": "123456789",
+      "type": "GAME",
+      "city": "广州",
+      "province": "广东",
+      "regionCode": "440100",
+      "regionName": "广州市",
+      "description": "群简介",
+      "joinUrl": "加群链接或 null",
+      "qrcodeUrl": "二维码地址或 null",
+      "avatarUrl": "头像地址或 null",
+      "tags": ["minecraft", "游戏"],
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ]
+}`}
+            />
+
+            <Endpoint
+              method="GET"
+              path="/api/open/sites"
+              title="公开站点导航列表"
+              desc={<p>返回已发布的站点导航条目，支持标签与关键词筛选。</p>}
+              params={[
+                { name: 'page', type: 'number', required: '否', desc: '页码，默认 1' },
+                { name: 'pageSize', type: 'number', required: '否', desc: '每页条数，1–50，默认 20' },
+                { name: 'tag', type: 'string', required: '否', desc: '标签 slug 筛选' },
+                { name: 'q', type: 'string', required: '否', desc: '关键词搜索（标题/简介等）' },
+              ]}
+              response={`{
+  "page": 1,
+  "pageSize": 20,
+  "total": 8,
+  "items": [
+    {
+      "id": "cuid",
+      "title": "某粉丝站",
+      "url": "https://fansite.example.com",
+      "description": "站点简介",
+      "coverUrl": "封面地址或 null",
+      "tags": ["粉丝站"],
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ]
+}`}
+            />
+
+            <Endpoint
+              method="GET"
+              path="/api/open/gallery"
+              title="公开画廊作品列表"
+              desc={<p>返回已发布画廊作品，支持媒体类型、标签筛选与排序。</p>}
+              params={[
+                { name: 'page', type: 'number', required: '否', desc: '页码，默认 1' },
+                { name: 'pageSize', type: 'number', required: '否', desc: '每页条数，1–50，默认 20' },
+                { name: 'mediaType', type: 'string', required: '否', desc: 'PAINTING（绘画）| PHOTOGRAPHY（摄影）' },
+                { name: 'tag', type: 'string', required: '否', desc: '标签名称筛选' },
+                { name: 'sort', type: 'string', required: '否', desc: 'latest（最新）| hot（最热），默认 hot' },
+              ]}
+              response={`{
+  "page": 1,
+  "pageSize": 20,
+  "total": 128,
+  "items": [
+    {
+      "id": "cuid",
+      "title": "作品标题",
+      "imageUrl": "图片地址",
+      "mediaType": "PAINTING",
+      "imageWidth": 1920,
+      "imageHeight": 1080,
+      "description": "作品简介或 null",
+      "tags": ["同人"],
+      "likeCount": 66,
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "uploader": { "uid": 100001, "nickname": "昵称", "avatarUrl": null }
+    }
+  ]
+}`}
+            >
+              <p className="text-xs">
+                <InlineCode>uploader</InlineCode> 为上传者公开信息，匿名或已注销时为 <InlineCode>null</InlineCode>。
+              </p>
+            </Endpoint>
+
+            <CodeBlock title="SDK 示例（三个数据方法，均为服务端调用）">{`const SpaceportOpen = require('./spaceport-open-sdk.js');
+const credentials = {
+  apiBase: 'https://<空间站域名>',
+  clientId: 'sp_xxxxxxxxxxxxxxxx',
+  clientSecret: process.env.SPACEPORT_CLIENT_SECRET, // 只放服务端
+};
+
+const groups = await SpaceportOpen.fetchOpenGroups({ ...credentials, page: 1, pageSize: 20, regionCode: '440100', tag: 'minecraft', q: '交流' });
+const sites = await SpaceportOpen.fetchOpenSites({ ...credentials, page: 1, pageSize: 10, tag: 'fansite' });
+const gallery = await SpaceportOpen.fetchOpenGallery({ ...credentials, page: 1, pageSize: 12, mediaType: 'PAINTING', sort: 'latest' });
+// 均返回 { page, pageSize, total, items }；undefined / 空串的筛选参数会被自动忽略`}</CodeBlock>
+
+            <CodeBlock title="Node.js 服务端完整示例（Express：代理公开数据给前端）">{`const express = require('express');
+const SpaceportOpen = require('./spaceport-open-sdk.js');
+
+const app = express();
+const credentials = {
+  apiBase: 'https://<空间站域名>',
+  clientId: 'sp_xxxxxxxxxxxxxxxx',
+  clientSecret: process.env.SPACEPORT_CLIENT_SECRET, // 绝不能下发到浏览器
+};
+
+// 浏览器访问你自己的接口，由服务端持凭证转调空间站
+app.get('/api/groups', async (req, res) => {
+  try {
+    const data = await SpaceportOpen.fetchOpenGroups({
+      ...credentials,
+      page: Number(req.query.page) || 1,
+      pageSize: 20,
+      regionCode: req.query.regionCode || undefined,
+      q: req.query.q || undefined,
+    });
+    res.json(data); // { page, pageSize, total, items }
+  } catch (error) {
+    // 429 限流等错误：message 已含错误码，可按需透传状态
+    res.status(502).send(error.message);
+  }
+});
+
+app.listen(3000);`}</CodeBlock>
+
+            <div className="border border-space-200 bg-space-50 px-4 py-3">
+              <p className="text-sm font-bold text-ink">找群组件嵌入（最小示例）</p>
+              <p className="mt-1 text-xs leading-relaxed">
+                在你的服务端用 <InlineCode>fetchOpenGroups</InlineCode> 拉取数据并渲染群列表（凭证不下发浏览器）：
+              </p>
+              <div className="mt-2">
+                <CodeBlock>{`// Express 路由：服务端渲染「找群」列表
+app.get('/groups', async (req, res) => {
+  const { items } = await SpaceportOpen.fetchOpenGroups({
+    ...credentials,
+    page: 1,
+    pageSize: 20,
+    regionCode: req.query.regionCode || undefined,
+  });
+  const html = items.map((g) =>
+    '<li><strong>' + escapeHtml(g.name) + '</strong>' +
+    '（' + escapeHtml(g.platform) + ' · ' + escapeHtml(g.city || '全国') + '）' +
+    (g.joinUrl ? ' <a href="' + escapeHtml(g.joinUrl) + '">加入</a>' : '') +
+    '</li>'
+  ).join('');
+  res.send('<h1>找群</h1><ul>' + html + '</ul>');
+});
+// escapeHtml 为你自己的 HTML 转义函数，防止 XSS`}</CodeBlock>
+              </div>
+            </div>
           </DocSection>
 
           {/* ===== 错误码 ===== */}
@@ -457,7 +750,16 @@ https://your-site.example.com/auth/callback?error=access_denied&state=<原样回
                 { code: 'INVALID_TOKEN', status: '401', scene: '访问令牌无效：已过期 / 已吊销 / 应用被禁用 / 用户被封禁' },
                 { code: 'OAUTH_TOKEN_LIMIT', status: '429', scene: 'token 接口触发 IP 限流（20 次/分钟），响应含 retryAfterSeconds' },
                 { code: 'OAUTH_CONFIRM_LIMIT', status: '429', scene: '用户授权确认触发限流（30 次/分钟）' },
-                { code: 'UNAUTHORIZED', status: '401', scene: 'confirm 接口未携带登录态（用户未登录空间站）' },
+                { code: 'UNAUTHORIZED', status: '401', scene: 'confirm 接口未携带登录态；开放接口未携带应用凭证或 Bearer 令牌' },
+                { code: 'UID_REQUIRED', status: '400', scene: '勋章发放通道 A（应用凭证）缺少目标用户 uid' },
+                { code: 'UID_MISMATCH', status: '403', scene: '勋章发放通道 B（用户令牌）携带的 uid 与令牌用户不一致' },
+                { code: 'USER_NOT_FOUND', status: '404', scene: '勋章发放目标用户不存在' },
+                { code: 'USER_BANNED', status: '403', scene: '勋章发放目标账号已被封禁' },
+                { code: 'BADGE_GRANT_FORBIDDEN', status: '403', scene: '应用未在后台开通勋章发放权限（badgeGrantEnabled）' },
+                { code: 'BADGE_NOT_FOUND', status: '404', scene: '勋章 key 不存在' },
+                { code: 'BADGE_NOT_GRANTABLE', status: '400', scene: '勋章已停用或非外部类，不支持外部接口发放' },
+                { code: 'GRANT_RATE_LIMIT', status: '429', scene: '勋章发放触发应用维度限流（60 次/分钟），响应含 retryAfterSeconds' },
+                { code: 'OPEN_DATA_RATE_LIMIT', status: '429', scene: '公开数据 API 触发应用维度限流（120 次/分钟），响应含 retryAfterSeconds' },
               ]}
             />
             <p className="flex items-start gap-2 text-xs">
@@ -473,7 +775,7 @@ https://your-site.example.com/auth/callback?error=access_denied&state=<原样回
           <DocSection id="sdk" icon={<FileCode2 className="h-4 w-4 text-amber" />} title="SDK 参考">
             <p>
               官方 JavaScript SDK（{SDK_VERSION}）：零依赖、单文件 UMD 构建，浏览器与 Node.js 双端通用。
-              浏览器端负责生成授权跳转与回调校验，服务端负责令牌交换与用户信息读取。
+              浏览器端负责生成授权跳转与回调校验，服务端负责令牌交换、用户信息读取、勋章发放与公开数据读取。
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <a href={SDK_URL} download className={buttonClass({ variant: 'secondary', size: 'sm' })}>
@@ -498,7 +800,7 @@ https://your-site.example.com/auth/callback?error=access_denied&state=<原样回
                       { name: 'options.apiBase', type: 'string', required: '是', desc: '空间站 API 根地址，如 https://spaceport.example.com' },
                       { name: 'options.clientId', type: 'string', required: '是', desc: '后台分配的应用标识' },
                       { name: 'options.redirectUri', type: 'string', required: '是', desc: '已在白名单注册的回调地址' },
-                      { name: 'options.scope', type: 'string', required: '否', desc: '授权范围，默认 basic' },
+                      { name: 'options.scope', type: 'string', required: '否', desc: '授权范围，空格分隔：basic（默认）/ badges，如 basic badges' },
                     ]}
                   />
                 </div>
@@ -545,13 +847,59 @@ https://your-site.example.com/auth/callback?error=access_denied&state=<原样回
                 <p className="font-mono text-sm font-bold text-ink">fetchUserInfo(options)</p>
                 <p className="mt-1 text-xs">
                   读取授权用户的基础信息。<strong className="text-ink">服务端专用</strong>，返回 Promise，resolve 值为{' '}
-                  <InlineCode>{'{ user: { id, uid, nickname, avatarUrl } }'}</InlineCode>。
+                  <InlineCode>{'{ user: { id, uid, nickname, avatarUrl } }'}</InlineCode>；
+                  令牌 scope 含 badges 时额外返回 <InlineCode>badges</InlineCode> 勋章数组。
                 </p>
                 <div className="mt-2">
                   <ParamTable
                     rows={[
                       { name: 'options.apiBase', type: 'string', required: '是', desc: '空间站 API 根地址' },
                       { name: 'options.accessToken', type: 'string', required: '是', desc: 'exchangeCode 返回的访问令牌' },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <p className="font-mono text-sm font-bold text-ink">grantBadge(options)</p>
+                <p className="mt-1 text-xs">
+                  发放外部勋章，双通道二选一：clientId + clientSecret（<strong className="text-ink">服务端专用</strong>，uid 必填）
+                  或 accessToken（只能给令牌本人，uid 可省略）。返回 Promise，resolve 值为{' '}
+                  <InlineCode>{'{ granted, duplicate, badgeKey, grantedAt }'}</InlineCode>。
+                </p>
+                <div className="mt-2">
+                  <ParamTable
+                    rows={[
+                      { name: 'options.apiBase', type: 'string', required: '是', desc: '空间站 API 根地址' },
+                      { name: 'options.clientId', type: 'string', required: '通道 A', desc: '应用标识，与 clientSecret 成对传入' },
+                      { name: 'options.clientSecret', type: 'string', required: '通道 A', desc: '应用密钥，只可在服务端使用' },
+                      { name: 'options.accessToken', type: 'string', required: '通道 B', desc: '用户访问令牌，与 clientId/clientSecret 二选一' },
+                      { name: 'options.uid', type: 'number', required: '通道 A 必填', desc: '目标用户 uid（正整数）；通道 B 可省略' },
+                      { name: 'options.badgeKey', type: 'string', required: '是', desc: '勋章 key（启用中的外部类勋章）' },
+                      { name: 'options.requestId', type: 'string', required: '是', desc: '幂等请求号，重放返回 duplicate:true' },
+                    ]}
+                  />
+                </div>
+                <p className="mt-1.5 text-xs">缺少任一凭证组合、uid 非正整数或 badgeKey/requestId 为空时直接抛出参数错误。</p>
+              </div>
+
+              <div>
+                <p className="font-mono text-sm font-bold text-ink">fetchOpenGroups(options) / fetchOpenSites(options) / fetchOpenGallery(options)</p>
+                <p className="mt-1 text-xs">
+                  公开只读数据（群组 / 站点导航 / 画廊）。<strong className="text-ink">服务端专用</strong>（仅应用凭证通道），返回 Promise，resolve 值为{' '}
+                  <InlineCode>{'{ page, pageSize, total, items }'}</InlineCode>。undefined / 空串的筛选参数会被自动忽略。
+                </p>
+                <div className="mt-2">
+                  <ParamTable
+                    rows={[
+                      { name: 'options.apiBase', type: 'string', required: '是', desc: '空间站 API 根地址（三个方法通用）' },
+                      { name: 'options.clientId', type: 'string', required: '是', desc: '应用标识（三个方法通用）' },
+                      { name: 'options.clientSecret', type: 'string', required: '是', desc: '应用密钥，只可在服务端使用（三个方法通用）' },
+                      { name: 'options.page', type: 'number', required: '否', desc: '页码，默认 1（三个方法通用）' },
+                      { name: 'options.pageSize', type: 'number', required: '否', desc: '每页条数，1–50，默认 20（三个方法通用）' },
+                      { name: 'options.regionCode / type / tag / q', type: 'string', required: '否', desc: 'fetchOpenGroups 专属：地区代码 / 群类型 / 标签 slug / 关键词' },
+                      { name: 'options.tag / q', type: 'string', required: '否', desc: 'fetchOpenSites 专属：标签 slug / 关键词' },
+                      { name: 'options.mediaType / tag / sort', type: 'string', required: '否', desc: 'fetchOpenGallery 专属：PAINTING|PHOTOGRAPHY / 标签名称 / latest|hot（默认 hot）' },
                     ]}
                   />
                 </div>
@@ -662,7 +1010,13 @@ app.listen(3000);`}</CodeBlock>
                 <p>联系站长在后台「接入应用」中更新白名单；重置密钥会生成新 secret（仅展示一次），旧 secret 立即失效，请同步更新服务端配置。</p>
               </FaqItem>
               <FaqItem question="能获取用户邮箱或手机号吗？">
-                <p>不能。授权范围当前仅基础信息（id、uid、昵称、头像），这是平台刻意设定的最小化披露原则。</p>
+                <p>不能。授权范围仅 basic（id、uid、昵称、头像）与 badges（勋章列表），这是平台刻意设定的最小化披露原则。</p>
+              </FaqItem>
+              <FaqItem question="勋章发放重试会导致重复发放吗？">
+                <p>不会。requestId 按应用维度幂等：同一 requestId 重放返回 duplicate:true 与首次发放时间。网络超时后请放心用同一 requestId 重试；新的发放意图请使用新的 requestId。</p>
+              </FaqItem>
+              <FaqItem question="公开数据 API 能在浏览器里直接调吗？">
+                <p>不能。三个公开数据端点仅支持 X-Client-Id / X-Client-Secret 应用凭证通道，secret 出现在前端即视为泄露。请在你的服务端转调（见「公开数据 API」的 Express 示例），再把结果下发给自己的前端。</p>
               </FaqItem>
             </div>
           </DocSection>

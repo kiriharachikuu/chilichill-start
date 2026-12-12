@@ -203,3 +203,77 @@ describe('GalleryDetailModal 楼中楼', () => {
     expect(screen.getByText('谢谢支持')).toBeInTheDocument();
   });
 });
+
+describe('GalleryDetailModal 收藏按钮', () => {
+  beforeEach(() => {
+    apiMock.get.mockReset();
+    apiMock.post.mockReset();
+    apiMock.delete.mockReset();
+    apiMock.get.mockImplementation((url: string) =>
+      url === '/api/gallery/img-1/comments'
+        ? Promise.resolve({ items: [], total: 0, page: 1, pageSize: 10, hasMore: false })
+        : Promise.reject(new Error(`未预期的请求 ${url}`)),
+    );
+  });
+
+  function renderWithFavorite(props: {
+    favorited?: boolean;
+    favoritePending?: boolean;
+    onToggleFavorite?: (image: GalleryImage) => void;
+  }) {
+    return render(
+      <MemoryRouter>
+        <ToastProvider>
+          <GalleryDetailModal
+            image={image}
+            likePending={false}
+            onClose={vi.fn()}
+            onToggleLike={vi.fn()}
+            onCommentCountChange={vi.fn()}
+            {...props}
+          />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it('未收藏时渲染收藏按钮，点击回调收到当前作品', async () => {
+    const user = userEvent.setup();
+    const onToggleFavorite = vi.fn();
+    renderWithFavorite({ favorited: false, onToggleFavorite });
+
+    const button = await screen.findByRole('button', { name: '收藏' });
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    await user.click(button);
+
+    expect(onToggleFavorite).toHaveBeenCalledTimes(1);
+    expect(onToggleFavorite.mock.calls[0][0]).toEqual(expect.objectContaining({ id: 'img-1' }));
+  });
+
+  it('已收藏时高亮为已收藏并可再次点击取消', async () => {
+    const user = userEvent.setup();
+    const onToggleFavorite = vi.fn();
+    renderWithFavorite({ favorited: true, onToggleFavorite });
+
+    const button = await screen.findByRole('button', { name: '取消收藏' });
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('已收藏')).toBeTruthy();
+    await user.click(button);
+    expect(onToggleFavorite).toHaveBeenCalledTimes(1);
+  });
+
+  it('请求中禁用收藏按钮；未传 handler 时不渲染收藏入口', async () => {
+    const onToggleFavorite = vi.fn();
+    const view = renderWithFavorite({ favorited: false, favoritePending: true, onToggleFavorite });
+
+    const button = await screen.findByRole('button', { name: '收藏' });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(onToggleFavorite).not.toHaveBeenCalled();
+
+    view.unmount();
+    renderWithFavorite({});
+    await screen.findByAltText('生日贺图');
+    expect(screen.queryByRole('button', { name: '收藏' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '取消收藏' })).toBeNull();
+  });
+});

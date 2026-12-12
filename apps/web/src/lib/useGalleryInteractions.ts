@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import type { GalleryImage, GalleryLikeState } from '@spaceport/shared';
+import type { GalleryFavoriteState, GalleryImage, GalleryLikeState } from '@spaceport/shared';
 import { api, ApiError } from './api';
 import { useAuth } from './auth';
 import { useLoginDialog } from '../components/LoginModal';
@@ -20,11 +20,15 @@ export function useGalleryInteractions() {
   const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
   // 按图片 ID 记录在途点赞，互不阻塞
   const [likePendingIds, setLikePendingIds] = useState<Record<string, boolean>>({});
+  // 收藏覆盖态：toggle 成功后以服务端结果为准
+  const [favoriteStates, setFavoriteStates] = useState<Record<string, boolean>>({});
+  const [favoritePendingIds, setFavoritePendingIds] = useState<Record<string, boolean>>({});
 
   /** 数据整体刷新（换页/换人）后清空本地覆盖态 */
   const reset = useCallback(() => {
     setLikeStates({});
     setCommentCounts({});
+    setFavoriteStates({});
   }, []);
 
   const resolveLike = useCallback(
@@ -71,12 +75,52 @@ export function useGalleryInteractions() {
     setCommentCounts((prev) => ({ ...prev, [imageId]: count }));
   }, []);
 
+  const resolveFavorited = useCallback(
+    (image: GalleryImage): boolean => favoriteStates[image.id] ?? Boolean(image.favorited),
+    [favoriteStates],
+  );
+
+  /** 收藏 toggle：成功返回服务端最新 favorited；未登录/失败返回 null */
+  const toggleFavorite = useCallback(
+    async (image: GalleryImage): Promise<boolean | null> => {
+      if (!user) {
+        openLogin();
+        return null;
+      }
+      if (favoritePendingIds[image.id]) return null;
+      setFavoritePendingIds((prev) => ({ ...prev, [image.id]: true }));
+      try {
+        const res = await api.post<GalleryFavoriteState>(`/api/gallery/${image.id}/favorite`);
+        setFavoriteStates((prev) => ({ ...prev, [image.id]: res.favorited }));
+        return res.favorited;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          toast.info('登录后即可收藏作品');
+          openLogin();
+        } else {
+          toast.error(error instanceof ApiError ? error.message : '收藏操作失败，请稍后再试');
+        }
+        return null;
+      } finally {
+        setFavoritePendingIds((prev) => {
+          const next = { ...prev };
+          delete next[image.id];
+          return next;
+        });
+      }
+    },
+    [favoritePendingIds, openLogin, toast, user],
+  );
+
   return {
     likePendingIds,
     resolveLike,
     toggleLike,
     handleCommentCountChange,
     commentCounts,
+    favoritePendingIds,
+    resolveFavorited,
+    toggleFavorite,
     reset,
   };
 }

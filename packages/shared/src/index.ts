@@ -516,6 +516,8 @@ export interface GalleryImage {
   tags: string[];
   likeCount: number;
   liked: boolean;
+  // 当前 viewer 是否已收藏（未登录 false）；后端恒返回，可选以兼容既有前端构造
+  favorited?: boolean;
   commentCount: number;
   published: boolean;
   createdAt: string;
@@ -559,31 +561,50 @@ export interface GalleryLikeState {
   likeCount: number;
 }
 
-// “收到的互动”：他人对当前用户发布的画廊作品产生的点赞与评论
-export interface ReceivedInteractionImage {
-  id: string;
-  imageUrl: string;
-  title: string | null;
+// 收藏 toggle 结果（POST /api/gallery/:id/favorite）
+export interface GalleryFavoriteState {
+  favorited: boolean;
 }
 
-export interface ReceivedLikeItem {
-  id: string;
-  createdAt: string;
-  user: PublicUploader | null;
-  image: ReceivedInteractionImage;
+// ─── 轻社区：关注关系 ────────────────────────────────────────────────────────
+
+// 关注 toggle 结果（POST /api/users/:uid/follow）
+export interface FollowToggleResponse {
+  following: boolean;
+  followerCount: number;
 }
 
-export interface ReceivedLikeListResponse extends Paginated<ReceivedLikeItem> {}
-
-export interface ReceivedCommentItem {
-  id: string;
-  content: string;
-  createdAt: string;
-  user: PublicUploader | null;
-  image: ReceivedInteractionImage | null;
+// 关注/粉丝列表条目（GET /api/users/me/following、/api/users/me/followers）
+export interface FollowUserItem {
+  uid: number;
+  nickname: string;
+  avatarUrl: string | null;
+  bio: string;
+  // 关注关系建立时间（ISO）
+  followedAt: string;
 }
 
-export interface ReceivedCommentListResponse extends Paginated<ReceivedCommentItem> {}
+export interface FollowListResponse extends Paginated<FollowUserItem> {}
+
+// ─── 画廊榜单快照 ────────────────────────────────────────────────────────────
+
+export const GALLERY_RANKING_PERIODS = ['WEEKLY', 'MONTHLY'] as const;
+export type GalleryRankingPeriod = (typeof GALLERY_RANKING_PERIODS)[number];
+
+// 榜单条目：likeCount 为周期内获赞快照；image.likeCount 为作品总赞
+export interface GalleryRankingItem {
+  rank: number;
+  likeCount: number;
+  image: GalleryImage;
+}
+
+// GET /api/gallery/rankings：无快照时 periodKey/generatedAt 为 null、items 为空
+export interface GalleryRankingResponse {
+  period: GalleryRankingPeriod;
+  periodKey: string | null;
+  generatedAt: string | null;
+  items: GalleryRankingItem[];
+}
 
 export const galleryPayloadSchema = z.object({
   imageUrl: z.string().trim().min(1, '请上传图片').max(1000, '图片地址过长'),
@@ -824,7 +845,14 @@ export const NOTIFICATION_TYPES = [
   'BADGE_GRANTED',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
-export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
+
+// 轻社区新增通知类型：与既有 8 类分开定义便于溯源；
+// NotificationItem 与后端写入统一用 AnyNotificationType，覆盖全部 11 类。
+export const SOCIAL_NOTIFICATION_TYPES = ['FOLLOW_RECEIVED', 'FOLLOWED_NEW_WORK', 'RANKING_ENTERED'] as const;
+export type SocialNotificationType = (typeof SOCIAL_NOTIFICATION_TYPES)[number];
+export type AnyNotificationType = NotificationType | SocialNotificationType;
+
+export const NOTIFICATION_TYPE_LABELS: Record<AnyNotificationType, string> = {
   PENALTY: '处罚通知',
   PENALTY_REVOKED: '处罚撤销通知',
   SUBMISSION_APPROVED: '投稿通过',
@@ -833,11 +861,30 @@ export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
   COMMENT_RECEIVED: '收到评论',
   LIKE_RECEIVED: '收到点赞',
   BADGE_GRANTED: '获得勋章',
+  FOLLOW_RECEIVED: '新增关注',
+  FOLLOWED_NEW_WORK: '关注动态',
+  RANKING_ENTERED: '作品上榜',
+};
+
+// 通知中心分组筛选：点赞/评论为互动反馈，动态承载轻社交通知，系统为平台消息
+export const NOTIFICATION_CATEGORIES = ['LIKE', 'COMMENT', 'SOCIAL', 'SYSTEM'] as const;
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
+export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> = {
+  LIKE: '点赞',
+  COMMENT: '评论',
+  SOCIAL: '动态',
+  SYSTEM: '系统',
+};
+export const NOTIFICATION_CATEGORY_TYPES: Record<NotificationCategory, readonly AnyNotificationType[]> = {
+  LIKE: ['LIKE_RECEIVED'],
+  COMMENT: ['COMMENT_REPLY', 'COMMENT_RECEIVED'],
+  SOCIAL: SOCIAL_NOTIFICATION_TYPES,
+  SYSTEM: ['PENALTY', 'PENALTY_REVOKED', 'SUBMISSION_APPROVED', 'SUBMISSION_REJECTED', 'BADGE_GRANTED'],
 };
 
 export interface NotificationItem {
   id: string;
-  type: NotificationType;
+  type: AnyNotificationType;
   title: string;
   content: string;
   // 站内相对跳转路径；历史通知为 null，前端按类型给默认跳转
@@ -1298,9 +1345,12 @@ export const OAUTH_APP_STATUS_LABELS: Record<OAuthAppStatus, string> = {
 export const OAUTH_CODE_TTL_SECONDS = 600;
 export const OAUTH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7;
 
-// 授权范围固定为基础信息（id/uid/昵称/头像），预留在协议层面可扩展
+// 授权范围：basic 基础信息（id/uid/昵称/头像）；badges 额外读取勋章列表。
+// scope 以空格分隔多值传递（OAuth2 规范），顺序由服务端规范化。
 export const OAUTH_SCOPE_BASIC = 'basic';
-export const OAUTH_SCOPES = [OAUTH_SCOPE_BASIC] as const;
+export const OAUTH_SCOPE_BADGES = 'badges';
+export const OAUTH_SCOPES = [OAUTH_SCOPE_BASIC, OAUTH_SCOPE_BADGES] as const;
+export type OAuthScope = (typeof OAUTH_SCOPES)[number];
 
 // 回调地址：必须是 http(s) 绝对地址且不含 fragment（fragment 无法送达服务端）
 export const oauthRedirectUriSchema = z
@@ -1338,7 +1388,8 @@ export const oauthAuthorizeConfirmSchema = z.object({
   clientId: z.string().trim().min(1, '缺少 client_id'),
   redirectUri: oauthRedirectUriSchema,
   state: z.string().min(1, '缺少 state').max(200, 'state 过长'),
-  scope: z.enum(OAUTH_SCOPES).default(OAUTH_SCOPE_BASIC),
+  // 空格分隔的 scope 多值字符串，合法性由服务端 normalizeScopes 校验
+  scope: z.string().optional(),
   approve: z.boolean({ error: '请选择是否授权' }),
 });
 
@@ -1348,6 +1399,14 @@ export interface OAuthBasicUser {
   uid: number | null;
   nickname: string;
   avatarUrl: string | null;
+}
+
+// badges scope 授权后 userinfo 附带的勋章摘要
+export interface OAuthUserBadgeSummary {
+  key: string;
+  name: string;
+  icon: string;
+  grantedAt: string;
 }
 
 // 当前用户已授权的接入应用（按应用去重，取最近一次授权时间）
@@ -1370,20 +1429,33 @@ export interface OAuthAuthorizedAppListResponse {
 // ===== 成就勋章体系 =====
 
 // 获取条件类型：REGISTER 注册自动发放 / EXTERNAL 外部接口或管理员手动发放
-export const BADGE_CONDITION_TYPES = ['REGISTER', 'EXTERNAL'] as const;
+export const BADGE_CONDITION_TYPES = ['REGISTER', 'EXTERNAL', 'SUBMISSION_COUNT', 'LIKES_RECEIVED'] as const;
 export type BadgeConditionType = (typeof BADGE_CONDITION_TYPES)[number];
+
 export const BADGE_CONDITION_TYPE_LABELS: Record<BadgeConditionType, string> = {
+  // REGISTER / EXTERNAL 文案保持既有前端契约（BadgeWall 详情弹窗断言依赖）
   REGISTER: '自动·注册',
   EXTERNAL: '外部·手动',
+  SUBMISSION_COUNT: '投稿达标',
+  LIKES_RECEIVED: '获赞达标',
 };
 
+// 行为类条件：达标阈值 conditionValue 必填（正整数），由行为钩子自动评估发放
+export const BEHAVIOR_BADGE_CONDITION_TYPES = ['SUBMISSION_COUNT', 'LIKES_RECEIVED'] as const;
+export type BehaviorBadgeConditionType = (typeof BEHAVIOR_BADGE_CONDITION_TYPES)[number];
+
+export function isBehaviorBadgeCondition(value: string): value is BehaviorBadgeConditionType {
+  return (BEHAVIOR_BADGE_CONDITION_TYPES as readonly string[]).includes(value);
+}
+
 // 发放来源
-export const BADGE_GRANT_SOURCES = ['AUTO_REGISTER', 'EXTERNAL', 'ADMIN'] as const;
+export const BADGE_GRANT_SOURCES = ['AUTO_REGISTER', 'ADMIN', 'EXTERNAL', 'AUTO_BEHAVIOR'] as const;
 export type BadgeGrantSource = (typeof BADGE_GRANT_SOURCES)[number];
 export const BADGE_GRANT_SOURCE_LABELS: Record<BadgeGrantSource, string> = {
   AUTO_REGISTER: '注册自动发放',
   EXTERNAL: '外部接口发放',
   ADMIN: '管理员发放',
+  AUTO_BEHAVIOR: '行为自动发放',
 };
 
 // 勋章稳定标识：外部发放接口按 key 引用，创建后不可修改
@@ -1393,19 +1465,45 @@ const badgeKeySchema = z
   .regex(/^[a-z0-9_-]{2,32}$/, 'key 需为 2-32 位小写字母、数字、下划线或连字符');
 
 // 后台创建勋章入参
-export const badgeAdminInputSchema = z.object({
-  key: badgeKeySchema,
-  name: z.string().trim().min(1, '勋章名称不能为空').max(24, '勋章名称最多 24 个字'),
-  description: z.string().trim().max(200, '描述最多 200 个字').default(''),
-  icon: z.string().trim().min(1, '图标不能为空').max(500, '图标内容过长').default('🏅'),
-  conditionType: z.enum(BADGE_CONDITION_TYPES).default('EXTERNAL'),
-  enabled: z.boolean().default(true),
-  sortOrder: z.number().int().default(0),
-});
+// 行为类勋章达标阈值：正整数；非行为类忽略（服务端置 null）
+export const badgeConditionValueSchema = z
+  .number({ error: '达标阈值需为正整数' })
+  .int('达标阈值需为正整数')
+  .positive('达标阈值需为正整数');
+
+export const badgeAdminInputSchema = z
+  .object({
+    key: badgeKeySchema,
+    name: z.string().trim().min(1, '勋章名称不能为空').max(24, '勋章名称最多 24 个字'),
+    description: z.string().trim().max(200, '描述最多 200 个字').default(''),
+    icon: z.string().trim().min(1, '图标不能为空').max(500, '图标内容过长').default('🏅'),
+    conditionType: z.enum(BADGE_CONDITION_TYPES).default('EXTERNAL'),
+    conditionValue: badgeConditionValueSchema.optional(),
+    enabled: z.boolean().default(true),
+    sortOrder: z.number().int().default(0),
+  })
+  .superRefine((v, ctx) => {
+    if (isBehaviorBadgeCondition(v.conditionType) && v.conditionValue === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['conditionValue'],
+        message: '行为类勋章必须设置达标阈值',
+      });
+    }
+  });
 export type BadgeAdminInput = z.infer<typeof badgeAdminInputSchema>;
 
-// 后台更新勋章入参：key 创建后不可改
-export const badgeAdminUpdateSchema = badgeAdminInputSchema.omit({ key: true }).partial();
+// 后台更新勋章入参：key 创建后不可改；
+// conditionValue 与 conditionType 的组合校验在服务端按「合并后最终状态」执行
+export const badgeAdminUpdateSchema = z.object({
+  name: z.string().trim().min(1, '勋章名称不能为空').max(24, '勋章名称最多 24 个字').optional(),
+  description: z.string().trim().max(200, '描述最多 200 个字').optional(),
+  icon: z.string().trim().min(1, '图标不能为空').max(500, '图标内容过长').optional(),
+  conditionType: z.enum(BADGE_CONDITION_TYPES).optional(),
+  conditionValue: badgeConditionValueSchema.optional(),
+  enabled: z.boolean().optional(),
+  sortOrder: z.number().int().optional(),
+});
 export type BadgeAdminUpdateInput = z.infer<typeof badgeAdminUpdateSchema>;
 
 // 管理员手动发放入参
@@ -1433,6 +1531,8 @@ export interface BadgeView {
   description: string;
   icon: string;
   conditionType: BadgeConditionType;
+  // 行为类达标阈值；非行为类为 null；后端恒返回，可选以兼容既有前端构造
+  conditionValue?: number | null;
   enabled: boolean;
   sortOrder: number;
   createdAt: string;
@@ -1460,6 +1560,58 @@ export interface OpenBadgeGrantResponse {
   duplicate: boolean;
   badgeKey: string;
   grantedAt: string;
+}
+
+// ─── 开放平台只读数据接口（/api/open/groups|sites|gallery）────────────────────
+// 应用凭证（X-Client-Id / X-Client-Secret）鉴权，仅返回已发布内容，字段白名单序列化。
+
+export interface OpenListResponse<T> {
+  page: number;
+  pageSize: number;
+  total: number;
+  items: T[];
+}
+
+export interface OpenGroupItem {
+  id: string;
+  name: string;
+  platform: GroupPlatform;
+  groupNumber: string | null;
+  type: GroupType;
+  city: string | null;
+  province: string | null;
+  regionCode: RegionCode | null;
+  regionName: string | null;
+  description: string;
+  joinUrl: string | null;
+  qrcodeUrl: string | null;
+  avatarUrl: string | null;
+  tags: string[];
+  createdAt: string;
+}
+
+export interface OpenSiteItem {
+  id: string;
+  title: string;
+  url: string;
+  description: string;
+  coverUrl: string | null;
+  tags: string[];
+  createdAt: string;
+}
+
+export interface OpenGalleryItem {
+  id: string;
+  title: string | null;
+  imageUrl: string;
+  mediaType: GalleryMediaType | null;
+  imageWidth: number | null;
+  imageHeight: number | null;
+  description: string | null;
+  tags: string[];
+  likeCount: number;
+  createdAt: string;
+  uploader: PublicUploader | null;
 }
 
 // ─── 全站搜索（/api/search）──────────────────────────────────────────────────

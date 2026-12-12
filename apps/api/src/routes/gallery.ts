@@ -7,8 +7,11 @@ import {
   GALLERY_SORTS,
   type GalleryCommentItem,
   type GalleryCommentListResponse,
+  type GalleryFavoriteState,
   type GalleryLikeState,
   type GalleryListResponse,
+  type GalleryRankingPeriod,
+  type GalleryRankingResponse,
 } from '@spaceport/shared';
 import { z } from 'zod';
 import { HttpError, isUniqueViolation } from '../lib/errors';
@@ -17,8 +20,10 @@ import {
   galleryUploaderSelect,
   serializeGalleryComment,
   serializeGalleryImage,
+  viewerFlagsInclude,
 } from '../lib/serialize';
 import { requireUser } from '../plugins/auth';
+import { evaluateBehaviorBadgesInBackground } from '../services/badges';
 import {
   notifyCommentInBackground,
   notifyLikeReceivedInBackground,
@@ -43,6 +48,11 @@ const galleryQuerySchema = z.object({
 const commentQuerySchema = z.object({
   page: pageQuery,
   pageSize: pageSizeQuery(10, 30),
+});
+
+// 榜单查询：period 仅接受 weekly / monthly（小写），默认 weekly，非法值 400
+const rankingQuerySchema = z.object({
+  period: z.preprocess(emptyToUndefined, z.enum(['weekly', 'monthly']).default('weekly')),
 });
 
 async function requirePublishedImage(id: string) {
@@ -93,9 +103,7 @@ export function publicGalleryRoutes(app: FastifyInstance) {
         include: {
           uploader: { select: galleryUploaderSelect },
           _count: { select: { likes: true, comments: true } },
-          ...(viewerId
-            ? { likes: { where: { userId: viewerId }, select: { userId: true } } }
-            : {}),
+          ...viewerFlagsInclude(viewerId),
         },
       }),
     ]);
@@ -110,6 +118,100 @@ export function publicGalleryRoutes(app: FastifyInstance) {
     return response;
   });
 
+  // 关注动态流：我关注的人的已发布作品，按发布时间倒序；无关注返回空列表
+  app.get('/api/gallery/feed', { preHandler: [app.authenticate] }, async (request) => {
+    const userId = requireUser(request).sub;
+    const query = galleryQuerySchema.pick({ page: true, pageSize: true }).parse(request.query ?? {});
+    const { page, pageSize, skip, take } = pageParams(query.page, query.pageSize, {
+      pageSize: 35,
+      maxPageSize: 35,
+    });
+
+    const follows = await prisma.follow.findMany({
+      where: { followerId: userId },
+      select: { followeeId: true },
+    });
+    if (follows.length === 0) {
+      const empty: GalleryListResponse = { items: [], total: 0, page, pageSize, hasMore: false };
+      return empty;
+    }
+
+    const where: Prisma.GalleryImageWhereInput = {
+      published: true,
+      uploaderId: { in: follows.map((follow) => follow.followeeId) },
+    };
+    const [total, images] = await Promise.all([
+      prisma.galleryImage.count({ where }),
+      prisma.galleryImage.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+        include: {
+          uploader: { select: galleryUploaderSelect },
+          _count: { select: { likes: true, comments: true } },
+          ...viewerFlagsInclude(userId),
+        },
+      }),
+    ]);
+
+    const response: GalleryListResponse = {
+      items: images.map((image) => serializeGalleryImage(image, userId)),
+      total,
+      page,
+      pageSize,
+      hasMore: skip + take < total,
+    };
+    return response;
+  });
+
+  // 榜单（公开）：读最新一期快照按 rank 升序；likeCount 为周期内获赞快照。
+  // 静态段路由，先于 /api/gallery/:id 注册避免参数路由抢占
+  app.get('/api/gallery/rankings', { preHandler: [app.optionalAuthenticate] }, async (request) => {
+    const query = rankingQuerySchema.parse(request.query ?? {});
+    const period: GalleryRankingPeriod = query.period === 'monthly' ? 'MONTHLY' : 'WEEKLY';
+    const viewerId = request.user?.sub ?? null;
+
+    // periodKey 零填充（2026-W05 / 2026-01），字典序即时间序，取最新一期
+    const latest = await prisma.galleryRankingSnapshot.findFirst({
+      where: { period },
+      orderBy: { periodKey: 'desc' },
+      select: { periodKey: true },
+    });
+    if (!latest) {
+      const empty: GalleryRankingResponse = { period, periodKey: null, generatedAt: null, items: [] };
+      return empty;
+    }
+
+    const rows = await prisma.galleryRankingSnapshot.findMany({
+      where: { period, periodKey: latest.periodKey },
+      orderBy: { rank: 'asc' },
+      include: {
+        image: {
+          include: {
+            uploader: { select: galleryUploaderSelect },
+            _count: { select: { likes: true, comments: true } },
+            ...viewerFlagsInclude(viewerId),
+          },
+        },
+      },
+    });
+    // 快照生成后被下架的作品不再展示
+    const published = rows.filter((row) => row.image.published);
+
+    const response: GalleryRankingResponse = {
+      period,
+      periodKey: latest.periodKey,
+      generatedAt: rows[0]?.createdAt.toISOString() ?? null,
+      items: published.map((row) => ({
+        rank: row.rank,
+        likeCount: row.likeCount,
+        image: serializeGalleryImage(row.image, viewerId),
+      })),
+    };
+    return response;
+  });
+
   app.get<{ Params: { id: string } }>(
     '/api/gallery/:id',
     { preHandler: [app.optionalAuthenticate] },
@@ -120,9 +222,7 @@ export function publicGalleryRoutes(app: FastifyInstance) {
         include: {
           uploader: { select: galleryUploaderSelect },
           _count: { select: { likes: true, comments: true } },
-          ...(viewerId
-            ? { likes: { where: { userId: viewerId }, select: { userId: true } } }
-            : {}),
+          ...viewerFlagsInclude(viewerId),
         },
       });
 
@@ -185,6 +285,10 @@ export function publicGalleryRoutes(app: FastifyInstance) {
             },
             request.log,
           );
+          // 获赞行为勋章：仅他人新增点赞时评估（自赞/取消不触发）
+          if (image.uploaderId && image.uploaderId !== userId) {
+            evaluateBehaviorBadgesInBackground(image.uploaderId, 'LIKES_RECEIVED', request.log);
+          }
         }
       }
 
@@ -202,6 +306,48 @@ export function publicGalleryRoutes(app: FastifyInstance) {
         data: { likeCount },
       });
       const state: GalleryLikeState = { imageId, liked: current !== null, likeCount };
+      return state;
+    },
+  );
+
+  // 收藏 toggle：已收藏则取消，未收藏则新增；不发通知
+  app.post<{ Params: { id: string } }>(
+    '/api/gallery/:id/favorite',
+    { preHandler: [app.authenticate] },
+    async (request) => {
+      const userId = requireUser(request).sub;
+      const imageId = request.params.id;
+      await requirePublishedImage(imageId);
+
+      const existing = await prisma.galleryFavorite.findUnique({
+        where: { userId_imageId: { userId, imageId } },
+        select: { id: true },
+      });
+
+      let favorited: boolean;
+      if (existing) {
+        try {
+          await prisma.galleryFavorite.delete({ where: { id: existing.id } });
+        } catch (error) {
+          // 并发取消收藏时记录可能已被删除（P2025），视为已取消即可
+          if ((error as { code?: string }).code !== 'P2025') {
+            throw error;
+          }
+        }
+        favorited = false;
+      } else {
+        favorited = true;
+        try {
+          await prisma.galleryFavorite.create({ data: { userId, imageId } });
+        } catch (error) {
+          // 并发双击可能触发唯一约束冲突，视为已收藏即可
+          if (!isUniqueViolation(error)) {
+            throw error;
+          }
+        }
+      }
+
+      const state: GalleryFavoriteState = { favorited };
       return state;
     },
   );

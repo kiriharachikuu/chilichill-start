@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { NOTIFICATION_TYPE_LABELS, type NotificationType } from '@spaceport/shared';
+import { NOTIFICATION_TYPE_LABELS, type AnyNotificationType, type NotificationType } from '@spaceport/shared';
 import { prisma } from '../prisma';
 import { getStoredNotificationSettings } from './notification-settings';
 import { isMailConfigured } from './mail/settings';
@@ -17,7 +17,7 @@ import { getStoredQQBotSettings } from './qq-bot/settings';
 export interface CreateNotificationInput {
   /** 接收者 userId */
   userId: string;
-  type: NotificationType;
+  type: AnyNotificationType;
   content: string;
   /** 站内相对跳转路径；无落地页时为 null */
   linkUrl: string | null;
@@ -223,6 +223,70 @@ export function notifyLikeReceivedInBackground(
       });
     } catch (error) {
       log.error({ err: error, imageId: input.imageId }, '点赞通知发送失败');
+    }
+  })();
+}
+
+/** 新增关注通知：仅新关注时调用（取关不发）；自关注由调用方拦截，这里再兜底跳过 */
+export function notifyFollowReceivedInBackground(
+  followerId: string,
+  followeeId: string,
+  log: FastifyBaseLogger,
+): void {
+  void (async () => {
+    try {
+      if (followerId === followeeId) {
+        return;
+      }
+      const follower = await prisma.user.findUnique({
+        where: { id: followerId },
+        select: { uid: true, nickname: true },
+      });
+      await createNotification({
+        userId: followeeId,
+        actorId: followerId,
+        type: 'FOLLOW_RECEIVED',
+        content: `${follower?.nickname ?? '有人'} 关注了你`,
+        linkUrl: follower?.uid != null ? `/space/${follower.uid}` : null,
+      });
+    } catch (error) {
+      log.error({ err: error, followerId, followeeId }, '关注通知发送失败');
+    }
+  })();
+}
+
+/**
+ * 关注动态通知：画廊投稿审核通过后给作者的全部粉丝发 FOLLOWED_NEW_WORK。
+ * 管理员直发不触发（仅投稿审核路径调用）。
+ */
+export function notifyFollowersNewWorkInBackground(
+  uploaderId: string,
+  imageId: string,
+  title: string | null | undefined,
+  log: FastifyBaseLogger,
+): void {
+  void (async () => {
+    try {
+      const followers = await prisma.follow.findMany({
+        where: { followeeId: uploaderId },
+        select: { followerId: true },
+      });
+      if (followers.length === 0) {
+        return;
+      }
+      const nickname = await actorNickname(uploaderId);
+      const workTitle = truncate(title || '新作品');
+      await prisma.notification.createMany({
+        data: followers.map((follower) => ({
+          userId: follower.followerId,
+          type: 'FOLLOWED_NEW_WORK',
+          title: NOTIFICATION_TYPE_LABELS.FOLLOWED_NEW_WORK,
+          content: `${nickname} 发布了新作品《${workTitle}》`,
+          linkUrl: `/gallery?focus=${imageId}`,
+        })),
+      });
+    } catch (error) {
+      log.error({ err: error, uploaderId, imageId }, '关注动态通知发送失败');
     }
   })();
 }

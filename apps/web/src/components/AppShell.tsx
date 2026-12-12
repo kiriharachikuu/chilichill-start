@@ -16,7 +16,9 @@ import {
   LogOut,
   Heart,
   Gavel,
+  Rss,
   Search,
+  Trophy,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { onUnauthorized } from '../lib/api';
@@ -37,11 +39,13 @@ const navItems: NavItem[] = [
   { to: '/', label: '首页', english: 'HOME', icon: <LayoutDashboard className="h-5 w-5" /> },
   { to: '/activities', label: '活动', english: 'EVENTS', icon: <CalendarDays className="h-5 w-5" /> },
   { to: '/gallery', label: '画廊', english: 'GALLERY', icon: <Images className="h-5 w-5" /> },
+  { to: '/rankings', label: '二创榜单', english: 'CHARTS', icon: <Trophy className="h-5 w-5" /> },
   { to: '/groups', label: '群舱', english: 'GROUPS', icon: <Users className="h-5 w-5" /> },
   { to: '/sites', label: '站点', english: 'SITES', icon: <Globe2 className="h-5 w-5" /> },
 ];
 
 const authNavItems: NavItem[] = [
+  { to: '/feed', label: '关注动态', english: 'FEED', icon: <Rss className="h-5 w-5" /> },
   { to: '/me', label: '我的', english: 'ME', icon: <UserCircle className="h-5 w-5" /> },
 ];
 

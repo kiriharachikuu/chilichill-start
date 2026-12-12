@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Award, CalendarDays, Globe2, Images, MapPin, Search, Sparkles, UsersRound, type LucideIcon } from 'lucide-react';
+import { Award, CalendarDays, Globe2, Images, MapPin, Search, Sparkles, UserCheck, UserPlus, UsersRound, type LucideIcon } from 'lucide-react';
 import {
   type BadgeWallItem,
   type BadgeWallResponse,
+  type FollowToggleResponse,
   type GalleryImage,
   type Group,
   type Site,
@@ -11,11 +12,14 @@ import {
   type SpaceResponse,
   type SpaceResourcesResponse,
 } from '@spaceport/shared';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { formatDateTime, gradientFor, initialOf } from '../lib/format';
 import { useGalleryInteractions } from '../lib/useGalleryInteractions';
+import { useLoginDialog } from '../components/LoginModal';
 import { useToast } from '../components/Toast';
 import BadgeWall from '../components/BadgeWall';
+import Button from '../components/Button';
 import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
 import GalleryCard from '../components/GalleryCard';
@@ -30,11 +34,30 @@ const PAGE_SIZE = 12;
 // 合法页签键值：与通知 linkUrl 的 /space/<uid>?tab=badges 口径一致
 const TAB_KEYS = ['groups', 'sites', 'gallery', 'badges'];
 
+// 空间公开资料：后端已在 SpaceResponse 基础上附带粉丝/关注计数与当前登录者的关注态
+interface SpaceProfileResponse extends SpaceResponse {
+  followerCount?: number;
+  followingCount?: number;
+  isFollowed?: boolean;
+}
+
 export default function SpacePage() {
   const { uid } = useParams<{ uid: string }>();
-  const { likePendingIds, resolveLike, toggleLike, handleCommentCountChange, commentCounts, reset } =
-    useGalleryInteractions();
+  const {
+    likePendingIds,
+    resolveLike,
+    toggleLike,
+    handleCommentCountChange,
+    commentCounts,
+    favoritePendingIds,
+    resolveFavorited,
+    toggleFavorite,
+    reset,
+  } = useGalleryInteractions();
   const toast = useToast();
+  const { user: viewer } = useAuth();
+  const { openLogin } = useLoginDialog();
+  const [followBusy, setFollowBusy] = useState(false);
   // 页签初始化自 ?tab=，非法值回退默认（首个有内容的页签）
   const [params, setParams] = useSearchParams();
   const urlTab = params.get('tab');
@@ -42,7 +65,7 @@ export default function SpacePage() {
   // uid 切换时在 effect 内读取最新 URL 页签；用 ref 避免把 params 放进依赖引发重复请求
   const urlTabRef = useRef(initialTab);
   urlTabRef.current = initialTab;
-  const [data, setData] = useState<SpaceResponse | null>(null);
+  const [data, setData] = useState<SpaceProfileResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<string | null>(initialTab);
@@ -71,7 +94,7 @@ export default function SpacePage() {
     setBadgesLoaded(false);
     reset();
     api
-      .get<SpaceResponse>(`/api/users/uid/${uid ?? ''}`)
+      .get<SpaceProfileResponse>(`/api/users/uid/${uid ?? ''}`)
       .then((result) => {
         if (alive) setData(result);
       })
@@ -85,7 +108,8 @@ export default function SpacePage() {
     return () => {
       alive = false;
     };
-  }, [uid, reset]);
+    // 登录态变化（如经登录引导完成登录）后回读 isFollowed / 计数
+  }, [uid, reset, viewer?.uid]);
 
   // 内容类型分页签：资源类只显示有内容的类型；勋章页签常驻（空时展示「还没有勋章」空态）
   const counts = data?.counts ?? { groups: 0, sites: 0, gallery: 0 };
@@ -166,6 +190,29 @@ export default function SpacePage() {
     setParams(next, { replace: true });
   };
 
+  // 关注 / 取关：登录态 toggle 后以服务端结果回读；未登录点击走站内登录引导
+  const handleToggleFollow = async () => {
+    if (!data || followBusy) return;
+    if (!viewer) {
+      openLogin();
+      return;
+    }
+    setFollowBusy(true);
+    try {
+      const result = await api.post<FollowToggleResponse>(`/api/users/${data.user.uid}/follow`);
+      setData((prev) =>
+        prev
+          ? { ...prev, isFollowed: result.following, followerCount: result.followerCount }
+          : prev,
+      );
+      toast.success(result.following ? `已关注 ${data.user.nickname}` : `已取消关注 ${data.user.nickname}`);
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : '操作失败，请稍后再试');
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
   // 图片实际加载后上报真实尺寸，修正瀑布流占位高度
   const handleMeasure = useCallback((id: string, width: number, height: number) => {
     setMeasured((prev) => {
@@ -198,6 +245,7 @@ export default function SpacePage() {
           ...image,
           ...resolveLike(image),
           commentCount: commentCounts[image.id] ?? image.commentCount,
+          favorited: resolveFavorited?.(image) ?? image.favorited,
         }))
       : [];
   const selectedView = selected
@@ -205,6 +253,7 @@ export default function SpacePage() {
         ...selected,
         ...resolveLike(selected),
         commentCount: commentCounts[selected.id] ?? selected.commentCount,
+        favorited: resolveFavorited?.(selected) ?? selected.favorited,
       }
     : null;
 
@@ -240,6 +289,7 @@ export default function SpacePage() {
 
   const { user } = data;
   const location = [user.province, user.city].filter(Boolean).join(' · ') || null;
+  const isSelf = viewer != null && viewer.uid === user.uid;
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-10 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
@@ -291,6 +341,31 @@ export default function SpacePage() {
           {user.bio ? (
             <p className="mt-4 max-w-3xl text-sm leading-relaxed text-ink/80">{user.bio}</p>
           ) : null}
+          {/* 轻社区：粉丝/关注计数纯展示；他人空间提供关注 toggle（未登录点击引导登录） */}
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+            <span className="text-xs text-muted">
+              粉丝{' '}
+              <span className="font-mono text-base font-bold text-ink">{data.followerCount ?? 0}</span>
+            </span>
+            <span className="text-xs text-muted">
+              关注{' '}
+              <span className="font-mono text-base font-bold text-ink">{data.followingCount ?? 0}</span>
+            </span>
+            {!isSelf ? (
+              <Button
+                size="sm"
+                variant={data.isFollowed ? 'secondary' : 'primary'}
+                loading={followBusy}
+                icon={
+                  data.isFollowed ? <UserCheck className="h-3.5 w-3.5" /> : <UserPlus className="h-3.5 w-3.5" />
+                }
+                onClick={() => void handleToggleFollow()}
+                aria-pressed={Boolean(data.isFollowed)}
+              >
+                {data.isFollowed ? '已关注' : '关注'}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </Card>
 
@@ -381,6 +456,9 @@ export default function SpacePage() {
         onClose={() => setSelected(null)}
         onToggleLike={(target) => void toggleLike(target)}
         onCommentCountChange={handleCommentCountChange}
+        favorited={Boolean(selectedView?.favorited)}
+        favoritePending={selected ? Boolean(favoritePendingIds?.[selected.id]) : false}
+        onToggleFavorite={toggleFavorite ? (target) => void toggleFavorite(target) : undefined}
       />
     </div>
   );

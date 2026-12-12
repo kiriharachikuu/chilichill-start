@@ -207,7 +207,17 @@ export type GalleryImageRow = Prisma.GalleryImageGetPayload<{
     uploader: { select: { uid: true; nickname: true; avatarUrl: true } };
     _count: { select: { likes: true; comments: true } };
   };
-}> & { likes?: { userId: string }[] };
+}> & { likes?: { userId: string }[]; favorites?: { userId: string }[] };
+
+/** 登录时附带 viewer 的点赞/收藏标记（未登录不带，序列化兜底 false） */
+export function viewerFlagsInclude(viewerId: string | null) {
+  return viewerId
+    ? {
+        likes: { where: { userId: viewerId }, select: { userId: true } },
+        favorites: { where: { userId: viewerId }, select: { userId: true } },
+      }
+    : {};
+}
 
 export function serializeGalleryImage(image: GalleryImageRow, viewerId: string | null = null): GalleryImage {
   const liked = Boolean(viewerId && image.likes?.some((like) => like.userId === viewerId));
@@ -229,6 +239,7 @@ export function serializeGalleryImage(image: GalleryImageRow, viewerId: string |
     tags,
     likeCount: image._count.likes,
     liked,
+    favorited: Boolean(viewerId && image.favorites?.some((favorite) => favorite.userId === viewerId)),
     commentCount: image._count.comments,
     published: image.published,
     createdAt: image.createdAt.toISOString(),

@@ -153,3 +153,58 @@ export async function grantRegisterBadges(userId: string, log: FastifyBaseLogger
     log.error({ err: error, userId }, '注册勋章查询失败');
   }
 }
+
+export type BehaviorBadgeEvent = 'SUBMISSION_APPROVED' | 'LIKES_RECEIVED';
+
+/**
+ * 行为达标勋章评估（fire-and-forget）：投稿过审 / 获赞后调用。
+ * 按事件统计当前行为量，达到 conditionValue 阈值的启用勋章逐个幂等发放；
+ * 任何失败只记日志，绝不阻断主流程；单个勋章失败不影响其他勋章。
+ */
+export function evaluateBehaviorBadgesInBackground(
+  userId: string,
+  event: BehaviorBadgeEvent,
+  log: FastifyBaseLogger,
+): void {
+  void (async () => {
+    try {
+      const conditionType = event === 'SUBMISSION_APPROVED' ? 'SUBMISSION_COUNT' : 'LIKES_RECEIVED';
+      const badges = await prisma.badge.findMany({
+        where: { enabled: true, conditionType, conditionValue: { not: null } },
+      });
+      if (badges.length === 0) {
+        return;
+      }
+
+      let count: number;
+      if (event === 'SUBMISSION_APPROVED') {
+        count = await prisma.submission.count({ where: { submitterId: userId, status: 'APPROVED' } });
+      } else {
+        const aggregate = await prisma.galleryImage.aggregate({
+          where: { uploaderId: userId, published: true },
+          _sum: { likeCount: true },
+        });
+        count = aggregate._sum.likeCount ?? 0;
+      }
+
+      for (const badge of badges) {
+        if (badge.conditionValue === null || count < badge.conditionValue) {
+          continue;
+        }
+        try {
+          await grantBadge({
+            badgeId: badge.id,
+            userId,
+            source: 'AUTO_BEHAVIOR',
+            actorType: 'SYSTEM',
+            log,
+          });
+        } catch (error) {
+          log.error({ err: error, badgeId: badge.id, userId }, '行为勋章发放失败');
+        }
+      }
+    } catch (error) {
+      log.error({ err: error, userId, event }, '行为勋章评估失败');
+    }
+  })();
+}

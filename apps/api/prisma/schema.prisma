@@ -41,6 +41,10 @@ model User {
   sites        Site[]       @relation("SiteUploader")
   galleryImages GalleryImage[] @relation("GalleryUploader")
   galleryLikes   GalleryLike[]  @relation("GalleryLikes")
+  galleryFavorites GalleryFavorite[]
+  // 轻社区关注关系：following = 我关注的人；followers = 关注我的人（粉丝）
+  following      Follow[]        @relation("FollowFollower")
+  followers      Follow[]        @relation("FollowFollowee")
   galleryComments GalleryComment[] @relation("GalleryComments")
   commentReports  CommentReport[]  @relation("CommentReporter")
   reportsHandled  CommentReport[]  @relation("ReportHandler")
@@ -182,6 +186,50 @@ model GalleryImage {
   @@index([published, mediaType])
   @@index([published, likeCount])
   @@index([uploaderId])
+  favorites        GalleryFavorite[]
+  rankingSnapshots GalleryRankingSnapshot[]
+}
+
+// 轻社区关注关系（单向关注，toggle 语义与点赞一致）
+model Follow {
+  id         String   @id @default(cuid())
+  followerId String
+  follower   User     @relation("FollowFollower", fields: [followerId], references: [id], onDelete: Cascade)
+  followeeId String
+  followee   User     @relation("FollowFollowee", fields: [followeeId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([followerId, followeeId])
+  @@index([followeeId])
+}
+
+// 作品收藏（单一收藏夹，toggle 语义）
+model GalleryFavorite {
+  id        String       @id @default(cuid())
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  imageId   String
+  image     GalleryImage @relation(fields: [imageId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@unique([userId, imageId])
+  @@index([userId, createdAt])
+}
+
+// 画廊榜单快照：periodKey 为 ISO 周（2026-W50）或月份（2026-12）；
+// likeCount 为周期内获赞数快照（区别于作品总赞冗余字段）
+model GalleryRankingSnapshot {
+  id        String       @id @default(cuid())
+  period    String
+  periodKey String
+  imageId   String
+  image     GalleryImage @relation(fields: [imageId], references: [id], onDelete: Cascade)
+  rank      Int
+  likeCount Int
+  createdAt DateTime     @default(now())
+
+  @@unique([period, periodKey, imageId])
+  @@index([period, periodKey, rank])
 }
 
 // 点赞：一个用户对一张图只记一次，重复点赞走 toggle 取消。
@@ -440,6 +488,8 @@ model OAuthAuthorizationCode {
   userId      String
   codeHash    String    @unique
   redirectUri String
+  // 授权范围（空格分隔多值，如 "basic badges"），换令牌时原样传递给访问令牌
+  scope       String    @default("basic")
   expiresAt   DateTime
   consumedAt  DateTime?
   createdAt   DateTime  @default(now())
@@ -455,6 +505,8 @@ model OAuthAccessToken {
   user      User      @relation("OAuthTokenUser", fields: [userId], references: [id], onDelete: Cascade)
   userId    String
   tokenHash String    @unique
+  // 授权范围（空格分隔多值），userinfo 按 scope 决定返回字段
+  scope     String    @default("basic")
   expiresAt DateTime
   revokedAt DateTime?
   createdAt DateTime  @default(now())
@@ -474,6 +526,8 @@ model Badge {
   // emoji 或 http(s) 图片 URL，前端按前缀区分渲染
   icon          String   @default("🏅")
   conditionType String   @default("EXTERNAL")
+  // 行为类勋章（SUBMISSION_COUNT/LIKES_RECEIVED）的达标阈值；非行为类为 NULL
+  conditionValue Int?
   enabled       Boolean  @default(true)
   sortOrder     Int      @default(0)
   createdAt     DateTime @default(now())

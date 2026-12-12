@@ -1,4 +1,4 @@
-// T2.5 通知中心：列表渲染 / 全部已读 / 点击标记已读并跳转 / 仅看未读（mock api + router）
+// T2.5 通知中心：列表渲染 / 全部已读 / 点击标记已读并跳转 / 仅看未读 / 分组筛选（mock api + router）
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -172,5 +172,67 @@ describe('NotificationsPage 通知中心', () => {
     await user.click(screen.getByRole('button', { name: '仅看未读' }));
 
     await waitFor(() => expect(listCalls()[1]).toMatchObject({ unreadOnly: true, page: 1 }));
+  });
+
+  it('分组筛选：切换 点赞/动态/系统 携带 category 重新请求，回到全部则不带', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('桃桃 回复了你的评论');
+    expect(listCalls()[0].category).toBeUndefined();
+    expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-current')).toBe('true');
+
+    await user.click(screen.getByRole('button', { name: '点赞' }));
+    await waitFor(() => expect(listCalls()[1]).toMatchObject({ category: 'LIKE', page: 1 }));
+    expect(screen.getByRole('button', { name: '点赞' }).getAttribute('aria-current')).toBe('true');
+
+    await user.click(screen.getByRole('button', { name: '动态' }));
+    await waitFor(() => expect(listCalls()[2]).toMatchObject({ category: 'SOCIAL', page: 1 }));
+
+    await user.click(screen.getByRole('button', { name: '系统' }));
+    await waitFor(() => expect(listCalls()[3]).toMatchObject({ category: 'SYSTEM', page: 1 }));
+
+    await user.click(screen.getByRole('button', { name: '全部' }));
+    await waitFor(() => expect(listCalls()[4].category).toBeUndefined());
+    expect(screen.getByRole('button', { name: '全部' }).getAttribute('aria-current')).toBe('true');
+  });
+
+  it('轻社区三类新通知（新增关注/关注动态/作品上榜）渲染对应标签与未读标识', async () => {
+    apiMock.get.mockImplementation((url: string) =>
+      url === '/api/users/me/notifications'
+        ? Promise.resolve({
+            items: [
+              makeNotification({
+                id: 's1',
+                type: 'FOLLOW_RECEIVED',
+                title: '阿澈 关注了你',
+                linkUrl: '/space/8',
+              }),
+              makeNotification({
+                id: 's2',
+                type: 'FOLLOWED_NEW_WORK',
+                title: '桃桃 发布了新作品',
+                linkUrl: '/gallery?focus=img-2',
+              }),
+              makeNotification({
+                id: 's3',
+                type: 'RANKING_ENTERED',
+                title: '你的作品进入本周榜单',
+                linkUrl: '/rankings',
+              }),
+            ],
+            total: 3,
+            page: 1,
+            pageSize: 10,
+          })
+        : Promise.reject(new Error(`未预期的请求 ${url}`)),
+    );
+    renderPage();
+
+    await screen.findByText('阿澈 关注了你');
+    expect(screen.getByText('新增关注')).toBeInTheDocument();
+    expect(screen.getByText('关注动态')).toBeInTheDocument();
+    expect(screen.getByText('作品上榜')).toBeInTheDocument();
+    // 三条均未读；既有 8 类元信息不受影响（上一用例已覆盖）
+    expect(screen.getAllByLabelText('未读')).toHaveLength(3);
   });
 });

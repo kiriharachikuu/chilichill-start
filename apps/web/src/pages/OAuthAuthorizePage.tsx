@@ -162,6 +162,7 @@ export default function OAuthAuthorizePage() {
           <ul className="mt-3 space-y-1.5 text-sm text-muted">
             <li>· 昵称：{user?.nickname ?? '当前通行证昵称'}</li>
             <li>· 头像与用户 ID（用于识别登录身份）</li>
+            {info.scope.split(' ').includes('badges') && <li>· 读取你的勋章列表</li>}
           </ul>
         </div>
 

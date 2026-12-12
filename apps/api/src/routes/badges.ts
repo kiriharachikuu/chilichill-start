@@ -15,6 +15,7 @@ interface BadgeRow {
   description: string;
   icon: string;
   conditionType: string;
+  conditionValue: number | null;
   enabled: boolean;
   sortOrder: number;
   createdAt: Date;
@@ -29,6 +30,7 @@ function toBadgeView(badge: BadgeRow): BadgeView {
     description: badge.description,
     icon: badge.icon,
     conditionType: badge.conditionType as BadgeConditionType,
+    conditionValue: badge.conditionValue,
     enabled: badge.enabled,
     sortOrder: badge.sortOrder,
     createdAt: badge.createdAt.toISOString(),

@@ -7,18 +7,25 @@ import {
   CheckCheck,
   CheckCircle2,
   Heart,
+  Images,
+  Megaphone,
   MessagesSquare,
   MessageSquare,
   ShieldAlert,
   ShieldCheck,
+  Trophy,
+  UserPlus,
+  UsersRound,
   XCircle,
   type LucideIcon,
 } from 'lucide-react';
 import {
+  NOTIFICATION_CATEGORY_LABELS,
   NOTIFICATION_TYPE_LABELS,
+  type AnyNotificationType,
+  type NotificationCategory,
   type NotificationItem,
   type NotificationListResponse,
-  type NotificationType,
 } from '@spaceport/shared';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -34,8 +41,9 @@ import { useToast } from '../components/Toast';
 
 const PAGE_SIZE = 10;
 
-// 8 类通知的图标与配色（沿用 Badge 色板，处罚类与 PenaltyStatusModule 风格对齐）
-const TYPE_META: Record<NotificationType, { icon: LucideIcon; tone: BadgeTone }> = {
+// 全部通知类型的图标与配色（沿用 Badge 色板，处罚类与 PenaltyStatusModule 风格对齐）；
+// 轻社交三类新通知（新增关注/关注动态/作品上榜）一并补齐，未知类型仍走 Bell/neutral 兜底
+const TYPE_META: Record<AnyNotificationType, { icon: LucideIcon; tone: BadgeTone }> = {
   PENALTY: { icon: ShieldAlert, tone: 'coral' },
   PENALTY_REVOKED: { icon: ShieldCheck, tone: 'mint' },
   SUBMISSION_APPROVED: { icon: CheckCircle2, tone: 'mint' },
@@ -44,7 +52,19 @@ const TYPE_META: Record<NotificationType, { icon: LucideIcon; tone: BadgeTone }>
   COMMENT_RECEIVED: { icon: MessagesSquare, tone: 'aurora' },
   LIKE_RECEIVED: { icon: Heart, tone: 'violet' },
   BADGE_GRANTED: { icon: Award, tone: 'violet' },
+  FOLLOW_RECEIVED: { icon: UserPlus, tone: 'mint' },
+  FOLLOWED_NEW_WORK: { icon: Images, tone: 'aurora' },
+  RANKING_ENTERED: { icon: Trophy, tone: 'amber' },
 };
+
+// 分组筛选 tab：全部 + 四类分组；「动态」承接原个人中心「点赞与评论」模块的社交通知
+const CATEGORY_TABS: { key: NotificationCategory | null; label: string; icon: LucideIcon }[] = [
+  { key: null, label: '全部', icon: Bell },
+  { key: 'LIKE', label: NOTIFICATION_CATEGORY_LABELS.LIKE, icon: Heart },
+  { key: 'COMMENT', label: NOTIFICATION_CATEGORY_LABELS.COMMENT, icon: MessageSquare },
+  { key: 'SOCIAL', label: NOTIFICATION_CATEGORY_LABELS.SOCIAL, icon: UsersRound },
+  { key: 'SYSTEM', label: NOTIFICATION_CATEGORY_LABELS.SYSTEM, icon: Megaphone },
+];
 
 /** linkUrl 为空时的兜底跳转：处罚类历史通知跳个人中心（处罚模块在 MePage），其余留在本页 */
 function fallbackLink(item: NotificationItem): string | null {
@@ -52,14 +72,15 @@ function fallbackLink(item: NotificationItem): string | null {
   return null;
 }
 
-/** 通知中心：全部站内通知的分页列表，支持仅看未读 / 全部已读 / 点击跳转来源 */
+/** 通知中心：全部站内通知的分页列表，支持分组筛选 / 仅看未读 / 全部已读 / 点击跳转来源 */
 export default function NotificationsPage() {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
 
-  // 页码与「仅看未读」用本地态（个人消息流无分享诉求，不进 URL，交互更轻）
+  // 页码、分组与「仅看未读」用本地态（个人消息流无分享诉求，不进 URL，交互更轻）
   const [page, setPage] = useState(1);
+  const [category, setCategory] = useState<NotificationCategory | null>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -78,6 +99,7 @@ export default function NotificationsPage() {
         page,
         pageSize: PAGE_SIZE,
         unreadOnly: unreadOnly ? true : undefined,
+        category: category ?? undefined,
       });
       if (seq !== listSeqRef.current) return;
       setItems(res.items);
@@ -90,7 +112,7 @@ export default function NotificationsPage() {
     } finally {
       if (seq === listSeqRef.current) setLoading(false);
     }
-  }, [page, unreadOnly]);
+  }, [page, unreadOnly, category]);
 
   // 依赖 user.id 而非 user 对象引用，避免上下文重渲染触发重复请求
   const userId = user?.id ?? null;
@@ -156,6 +178,11 @@ export default function NotificationsPage() {
     setPage(1);
   };
 
+  const selectCategory = (next: NotificationCategory | null) => {
+    setCategory(next);
+    setPage(1);
+  };
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:py-10">
       <SectionHeading
@@ -185,7 +212,33 @@ export default function NotificationsPage() {
         }
       />
 
-      <Card className="mt-6">
+      <nav
+        aria-label="通知分组"
+        className="mt-6 flex flex-wrap items-center gap-1 rounded-2xl border border-white/8 bg-white/[0.03] p-1.5"
+      >
+        {CATEGORY_TABS.map((tab) => {
+          const TabIcon = tab.icon;
+          const active = category === tab.key;
+          return (
+            <button
+              key={tab.key ?? 'ALL'}
+              type="button"
+              onClick={() => selectCategory(tab.key)}
+              aria-current={active ? 'true' : undefined}
+              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm transition-colors ${
+                active
+                  ? 'bg-amber/15 font-bold text-amber'
+                  : 'text-muted hover:bg-white/[0.04] hover:text-ink'
+              }`}
+            >
+              <TabIcon className="h-3.5 w-3.5" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      <Card className="mt-4">
         {loading ? (
           <ul className="divide-y divide-white/8">
             {[0, 1, 2, 3].map((index) => (
@@ -206,7 +259,13 @@ export default function NotificationsPage() {
         ) : items.length === 0 ? (
           <EmptyState
             icon={Bell}
-            title={unreadOnly ? '没有未读通知' : '还没有通知'}
+            title={
+              unreadOnly
+                ? '没有未读通知'
+                : category
+                  ? `还没有${NOTIFICATION_CATEGORY_LABELS[category]}通知`
+                  : '还没有通知'
+            }
             description={
               unreadOnly
                 ? '所有消息都已读完，去看看画廊的新作品吧。'

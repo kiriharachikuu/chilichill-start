@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { QQ_BOT_DAILY_REPORT_TIME_PATTERN } from '@spaceport/shared';
 import { env } from '../../env';
 import { prisma } from '../../prisma';
+import { generateRankingSnapshots } from '../gallery-rankings';
 import { broadcastQQBotMessage } from './client';
 import { getStoredQQBotSettings } from './settings';
 
@@ -133,4 +134,32 @@ export async function rescheduleQQBotDailyReport(): Promise<void> {
 export function stopQQBotDailyReport(): void {
   dailyReportTask?.stop();
   dailyReportTask = null;
+}
+
+// ===== 画廊榜单快照调度 =====
+// 每日 03:30（上海时区）生成周榜 + 月榜快照；与日报共用兜底 logger 模式。
+
+let galleryRankingTask: ScheduledTask | null = null;
+
+/** 注册榜单快照任务（幂等：重复调用先停旧任务）；测试环境不注册 */
+export function scheduleGalleryRankings(): void {
+  if (env.nodeEnv === 'test') {
+    stopGalleryRankings();
+    return;
+  }
+
+  galleryRankingTask?.stop();
+  galleryRankingTask = cron.schedule(
+    '30 3 * * *',
+    () => {
+      void generateRankingSnapshots(fallbackLogger);
+    },
+    { timezone: 'Asia/Shanghai' },
+  );
+}
+
+/** 停止榜单调度（应用关闭 / 测试清理用） */
+export function stopGalleryRankings(): void {
+  galleryRankingTask?.stop();
+  galleryRankingTask = null;
 }

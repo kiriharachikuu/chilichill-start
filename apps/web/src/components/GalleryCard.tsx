@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Link } from 'react-router-dom';
-import { MessageSquare } from 'lucide-react';
+import { Bookmark, MessageSquare } from 'lucide-react';
 import { GALLERY_MEDIA_TYPE_LABELS, spaceHref, type GalleryImage } from '@spaceport/shared';
 import GalleryLikeButton from './GalleryLikeButton';
 
@@ -46,6 +46,15 @@ const GalleryCard = memo(function GalleryCard({ image, likePending, onOpen, onTo
         {image.mediaType ? (
           <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-ink/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
             {GALLERY_MEDIA_TYPE_LABELS[image.mediaType]}
+          </span>
+        ) : null}
+        {image.favorited ? (
+          <span
+            className="pointer-events-none absolute right-2 top-2 inline-flex items-center rounded-full bg-amber px-1.5 py-0.5 text-white"
+            aria-label="已收藏"
+            title="已收藏"
+          >
+            <Bookmark className="h-3 w-3 fill-current" />
           </span>
         ) : null}
       </button>

@@ -3,6 +3,7 @@ import {
   badgeAdminInputSchema,
   badgeAdminUpdateSchema,
   badgeManualGrantSchema,
+  isBehaviorBadgeCondition,
   type AdminBadgeView,
   type BadgeConditionType,
   type BadgeGrantSource,
@@ -23,6 +24,7 @@ interface BadgeRow {
   description: string;
   icon: string;
   conditionType: string;
+  conditionValue: number | null;
   enabled: boolean;
   sortOrder: number;
   createdAt: Date;
@@ -37,6 +39,7 @@ function toAdminBadgeView(badge: BadgeRow, grantCount: number): AdminBadgeView {
     description: badge.description,
     icon: badge.icon,
     conditionType: badge.conditionType as BadgeConditionType,
+    conditionValue: badge.conditionValue,
     enabled: badge.enabled,
     sortOrder: badge.sortOrder,
     createdAt: badge.createdAt.toISOString(),
@@ -61,7 +64,13 @@ export function adminBadgeRoutes(app: FastifyInstance) {
     const actor = requireUser(request);
 
     try {
-      const badge = await prisma.badge.create({ data: body });
+      const badge = await prisma.badge.create({
+        data: {
+          ...body,
+          // 行为类必须带阈值（Zod 已校验）；非行为类统一置 null
+          conditionValue: isBehaviorBadgeCondition(body.conditionType) ? (body.conditionValue ?? null) : null,
+        },
+      });
       await recordAudit({
         actorId: actor.sub,
         actorNickname: actor.nickname,
@@ -93,6 +102,19 @@ export function adminBadgeRoutes(app: FastifyInstance) {
         throw new HttpError(404, 'BADGE_NOT_FOUND', '勋章不存在');
       }
 
+      // conditionValue 按「合并后最终状态」校验：行为类必须有阈值，非行为类置 null
+      const finalType = body.conditionType ?? existing.conditionType;
+      let conditionValue: number | null;
+      if (isBehaviorBadgeCondition(finalType)) {
+        const merged = body.conditionValue ?? existing.conditionValue;
+        if (merged == null) {
+          throw new HttpError(400, 'VALIDATION_ERROR', '行为类勋章必须设置达标阈值');
+        }
+        conditionValue = merged;
+      } else {
+        conditionValue = null;
+      }
+
       const badge = await prisma.badge.update({
         where: { id },
         data: {
@@ -100,6 +122,7 @@ export function adminBadgeRoutes(app: FastifyInstance) {
           description: body.description,
           icon: body.icon,
           conditionType: body.conditionType,
+          conditionValue,
           enabled: body.enabled,
           sortOrder: body.sortOrder,
         },

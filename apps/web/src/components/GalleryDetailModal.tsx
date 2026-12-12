@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Flag, Heart, Loader2, MessageSquare, MessageSquareWarning, Reply, SendHorizontal, Trash2 } from 'lucide-react';
+import { Bookmark, Flag, Heart, Loader2, MessageSquare, MessageSquareWarning, Reply, SendHorizontal, Trash2 } from 'lucide-react';
 import {
   spaceHref,
   type GalleryCommentItem,
@@ -26,15 +26,22 @@ interface GalleryDetailModalProps {
   onClose: () => void;
   onToggleLike: (image: GalleryImage) => void;
   onCommentCountChange: (imageId: string, count: number) => void;
+  /** 收藏态（来自列表/详情响应或页面级覆盖态）；不传 onToggleFavorite 时不渲染收藏按钮 */
+  favorited?: boolean;
+  favoritePending?: boolean;
+  onToggleFavorite?: (image: GalleryImage) => void;
 }
 
-// 图片详情弹窗：大图 + 喜欢/评论操作 + 评论列表与发布
+// 图片详情弹窗：大图 + 喜欢/收藏/评论操作 + 评论列表与发布
 export default function GalleryDetailModal({
   image,
   likePending,
   onClose,
   onToggleLike,
   onCommentCountChange,
+  favorited = false,
+  favoritePending = false,
+  onToggleFavorite,
 }: GalleryDetailModalProps) {
   const toast = useToast();
   const { user } = useAuth();
@@ -358,12 +365,33 @@ export default function GalleryDetailModal({
               ) : (
                 <div className="flex min-w-0 items-center gap-2.5">{uploaderBody}</div>
               )}
-              <GalleryLikeButton
-                liked={image.liked}
-                likeCount={image.likeCount}
-                disabled={likePending}
-                onClick={() => onToggleLike(image)}
-              />
+              <div className="flex shrink-0 items-center gap-2">
+                {onToggleFavorite ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!favoritePending) onToggleFavorite(image);
+                    }}
+                    disabled={favoritePending}
+                    aria-pressed={favorited}
+                    aria-label={favorited ? '取消收藏' : '收藏'}
+                    className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 text-xs font-bold transition-colors disabled:opacity-60 ${
+                      favorited
+                        ? 'border-amber bg-amber/10 text-amber'
+                        : 'border-space-200 bg-white text-muted hover:border-amber hover:text-amber'
+                    }`}
+                  >
+                    <Bookmark className={`h-3.5 w-3.5 ${favorited ? 'fill-current' : ''}`} />
+                    {favorited ? '已收藏' : '收藏'}
+                  </button>
+                ) : null}
+                <GalleryLikeButton
+                  liked={image.liked}
+                  likeCount={image.likeCount}
+                  disabled={likePending}
+                  onClick={() => onToggleLike(image)}
+                />
+              </div>
             </div>
           </div>
 

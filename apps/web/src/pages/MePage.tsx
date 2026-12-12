@@ -2,18 +2,18 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import {
   Award,
+  Bookmark,
   Clock3,
   ExternalLink,
   Eye,
   Globe2,
-  Heart,
   Images,
   Inbox,
   KeyRound,
-  MessageSquare,
   Pencil,
   RefreshCw,
   ShieldAlert,
+  UserPlus,
   UserRound,
   UsersRound,
   type LucideIcon,
@@ -23,10 +23,14 @@ import {
   GALLERY_MEDIA_TYPE_LABELS,
   GROUP_TYPE_LABELS,
   formatLocation,
-  ReceivedCommentListResponse,
-  ReceivedLikeListResponse,
+  spaceHref,
   type BadgeWallItem,
   type BadgeWallResponse,
+  type FollowListResponse,
+  type FollowToggleResponse,
+  type FollowUserItem,
+  type GalleryImage,
+  type GalleryListResponse,
   type Group,
   type MetaResponse,
   type OAuthAuthorizedAppListResponse,
@@ -37,8 +41,9 @@ import {
 } from '@spaceport/shared';
 import { ApiError, api } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { formatDateTime } from '../lib/format';
+import { formatDate, formatDateTime } from '../lib/format';
 import { EMPTY_META, loadMeta } from '../lib/meta';
+import { useGalleryInteractions } from '../lib/useGalleryInteractions';
 import {
   galleryFormFromPayload,
   groupFormFromGroup,
@@ -61,9 +66,12 @@ import BadgeWall from '../components/BadgeWall';
 import Button, { buttonClass } from '../components/Button';
 import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
+import GalleryCard from '../components/GalleryCard';
+import GalleryDetailModal from '../components/GalleryDetailModal';
 import GroupFields from '../components/forms/GroupFields';
 import GalleryFields from '../components/forms/GalleryFields';
 import SiteFields from '../components/forms/SiteFields';
+import MasonryGrid from '../components/MasonryGrid';
 import Modal from '../components/Modal';
 import Pagination from '../components/Pagination';
 import ProfileEditor from '../components/ProfileEditor';
@@ -73,7 +81,6 @@ import PenaltyStatusModule from '../components/PenaltyStatusModule';
 import { useToast } from '../components/Toast';
 
 const SUBMISSION_PAGE_SIZE = 10;
-const RECEIVED_PAGE_SIZE = 10;
 const SUBMISSION_TABS: { key: 'ALL' | SubmissionStatus; label: string }[] = [
   { key: 'ALL', label: '全部' },
   { key: 'PENDING', label: '待审核' },
@@ -81,14 +88,27 @@ const SUBMISSION_TABS: { key: 'ALL' | SubmissionStatus; label: string }[] = [
   { key: 'REJECTED', label: '已驳回' },
 ];
 
-type ModuleKey = 'PROFILE' | 'OAUTH_APPS' | 'BADGES' | 'SUBMISSIONS' | 'INTERACTIONS' | 'PENALTY';
+type ModuleKey =
+  | 'PROFILE'
+  | 'OAUTH_APPS'
+  | 'BADGES'
+  | 'SUBMISSIONS'
+  | 'PENALTY'
+  | 'FOLLOWING'
+  | 'FAVORITES';
 
 const MODULES: { key: ModuleKey; label: string; icon: LucideIcon; description: string }[] = [
   {
-    key: 'INTERACTIONS',
-    label: '点赞与评论',
-    icon: Heart,
-    description: '其他粉丝对你发布的画廊作品的点赞与评论都会汇总在这里。',
+    key: 'FOLLOWING',
+    label: '我的关注',
+    icon: UserPlus,
+    description: '你关注的创作者都在这里，他们的新作品会同步到「关注动态」。',
+  },
+  {
+    key: 'FAVORITES',
+    label: '我的收藏',
+    icon: Bookmark,
+    description: '你在画廊收藏的作品，随时回来欣赏或取消收藏。',
   },
   {
     key: 'PROFILE',
@@ -660,249 +680,6 @@ function SubmissionsModule() {
   );
 }
 
-// ─── 模块二：收到的点赞与评论 ──────────────────────────────────────────────
-
-type ReceivedTab = 'LIKES' | 'COMMENTS';
-
-function ReceivedModule() {
-  const [tab, setTab] = useState<ReceivedTab>('LIKES');
-
-  // 点赞列表
-  const [likeData, setLikeData] = useState<ReceivedLikeListResponse | null>(null);
-  const [likePage, setLikePage] = useState(1);
-  const [likeLoading, setLikeLoading] = useState(true);
-  const [likeFailed, setLikeFailed] = useState(false);
-  const [likeReloadKey, setLikeReloadKey] = useState(0);
-
-  // 评论列表
-  const [commentData, setCommentData] = useState<ReceivedCommentListResponse | null>(null);
-  const [commentPage, setCommentPage] = useState(1);
-  const [commentLoading, setCommentLoading] = useState(true);
-  const [commentFailed, setCommentFailed] = useState(false);
-  const [commentReloadKey, setCommentReloadKey] = useState(0);
-
-  useEffect(() => {
-    let alive = true;
-    setLikeLoading(true);
-    setLikeFailed(false);
-    api
-      .get<ReceivedLikeListResponse>('/api/users/me/received-likes', {
-        page: likePage,
-        pageSize: RECEIVED_PAGE_SIZE,
-      })
-      .then((result) => {
-        if (alive) setLikeData(result);
-      })
-      .catch(() => {
-        if (!alive) return;
-        setLikeFailed(true);
-        setLikeData(null);
-      })
-      .finally(() => {
-        if (alive) setLikeLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [likePage, likeReloadKey]);
-
-  useEffect(() => {
-    let alive = true;
-    setCommentLoading(true);
-    setCommentFailed(false);
-    api
-      .get<ReceivedCommentListResponse>('/api/users/me/received-comments', {
-        page: commentPage,
-        pageSize: RECEIVED_PAGE_SIZE,
-      })
-      .then((result) => {
-        if (alive) setCommentData(result);
-      })
-      .catch(() => {
-        if (!alive) return;
-        setCommentFailed(true);
-        setCommentData(null);
-      })
-      .finally(() => {
-        if (alive) setCommentLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [commentPage, commentReloadKey]);
-
-  const switchTab = (next: ReceivedTab) => {
-    setTab(next);
-    setLikePage(1);
-    setCommentPage(1);
-  };
-
-  const likes = likeData?.items ?? [];
-  const comments = commentData?.items ?? [];
-
-  return (
-    <section className="space-y-6">
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/8 bg-white/[0.03] p-1.5">
-        <button
-          type="button"
-          onClick={() => switchTab('LIKES')}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm transition ${
-            tab === 'LIKES' ? 'bg-amber/15 font-medium text-amber' : 'text-muted hover:bg-white/[0.04] hover:text-ink'
-          }`}
-        >
-          <Heart className="h-3.5 w-3.5" /> 收到的点赞
-          {likeData ? <span className="font-mono text-xs opacity-80">{likeData.total}</span> : null}
-        </button>
-        <button
-          type="button"
-          onClick={() => switchTab('COMMENTS')}
-          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm transition ${
-            tab === 'COMMENTS' ? 'bg-amber/15 font-medium text-amber' : 'text-muted hover:bg-white/[0.04] hover:text-ink'
-          }`}
-        >
-          <MessageSquare className="h-3.5 w-3.5" /> 收到的评论
-          {commentData ? <span className="font-mono text-xs opacity-80">{commentData.total}</span> : null}
-        </button>
-      </div>
-
-      {tab === 'LIKES' ? (
-        likeLoading ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {Array.from({ length: 4 }).map((_, index) => (
-              <div key={index} className="h-24 animate-pulse rounded-2xl border border-white/8 bg-white/[0.03]" />
-            ))}
-          </div>
-        ) : likeFailed ? (
-          <EmptyState
-            title="暂时收不到信号"
-            description="没能读取收到的点赞，请稍后重试。"
-            icon={RefreshCw}
-            action={
-              <Button variant="secondary" size="sm" onClick={() => setLikeReloadKey((key) => key + 1)}>
-                重试
-              </Button>
-            }
-          />
-        ) : likes.length ? (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {likes.map((item) => (
-                <Link key={item.id} to="/gallery" className="block">
-                  <Card className="flex items-center gap-3">
-                    {item.image.imageUrl ? (
-                      <img
-                        src={item.image.imageUrl}
-                        alt={item.image.title ?? '画廊作品'}
-                        loading="lazy"
-                        className="h-14 w-14 shrink-0 rounded-xl border border-white/10 object-cover"
-                      />
-                    ) : (
-                      <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04]">
-                        <Images className="h-5 w-5 text-aurora" />
-                      </span>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-1.5 text-sm text-ink">
-                        <Heart className="h-3.5 w-3.5 shrink-0 fill-coral text-coral" />
-                        <span className="font-medium">{item.user?.nickname ?? '匿名粉丝'}</span>
-                        <span className="text-muted">赞了你的作品</span>
-                      </p>
-                      <p className="mt-1 truncate text-xs text-muted">
-                        {item.image.title || '未命名作品'}
-                      </p>
-                      <p className="mt-1 text-[11px] text-muted/70">{formatDateTime(item.createdAt)}</p>
-                    </div>
-                  </Card>
-                </Link>
-              ))}
-            </div>
-            <Pagination
-              page={likeData!.page}
-              total={likeData!.total}
-              pageSize={RECEIVED_PAGE_SIZE}
-              onChange={(nextPage) => setLikePage(nextPage)}
-            />
-          </>
-        ) : (
-          <EmptyState
-            title="还没有收到点赞"
-            description="去画廊发布你的作品，收获粉丝的喜欢吧。"
-            icon={Heart}
-            action={
-              <Link to="/gallery" className={buttonClass({ variant: 'primary', size: 'sm' })}>
-                去画廊逛逛
-              </Link>
-            }
-          />
-        )
-      ) : commentLoading ? (
-        <div className="space-y-3">
-          {Array.from({ length: 4 }).map((_, index) => (
-            <div key={index} className="h-24 animate-pulse rounded-2xl border border-white/8 bg-white/[0.03]" />
-          ))}
-        </div>
-      ) : commentFailed ? (
-        <EmptyState
-          title="暂时收不到信号"
-          description="没能读取收到的评论，请稍后重试。"
-          icon={RefreshCw}
-          action={
-            <Button variant="secondary" size="sm" onClick={() => setCommentReloadKey((key) => key + 1)}>
-              重试
-            </Button>
-          }
-        />
-      ) : comments.length ? (
-        <>
-          <div className="space-y-3">
-            {comments.map((item) => (
-              <Link key={item.id} to="/gallery" className="block">
-                <Card className="flex items-start gap-3">
-                  <UserAvatar nickname={item.user?.nickname ?? null} avatarUrl={item.user?.avatarUrl ?? null} />
-                  <div className="min-w-0 flex-1">
-                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
-                      <span className="font-medium text-ink">{item.user?.nickname ?? '匿名粉丝'}</span>
-                      <span className="text-muted">评论了你的作品</span>
-                      <span className="max-w-[16rem] truncate text-amber">{item.image?.title || '未命名作品'}</span>
-                    </p>
-                    <p className="mt-1.5 break-all text-sm leading-relaxed text-ink/85">{item.content}</p>
-                    <p className="mt-1.5 text-[11px] text-muted/70">{formatDateTime(item.createdAt)}</p>
-                  </div>
-                  {item.image?.imageUrl ? (
-                    <img
-                      src={item.image.imageUrl}
-                      alt={item.image.title ?? '画廊作品'}
-                      loading="lazy"
-                      className="h-14 w-14 shrink-0 rounded-xl border border-white/10 object-cover"
-                    />
-                  ) : null}
-                </Card>
-              </Link>
-            ))}
-          </div>
-          <Pagination
-            page={commentData!.page}
-            total={commentData!.total}
-            pageSize={RECEIVED_PAGE_SIZE}
-            onChange={(nextPage) => setCommentPage(nextPage)}
-          />
-        </>
-      ) : (
-        <EmptyState
-          title="还没有收到评论"
-          description="去画廊发布你的作品，等待粉丝的回响吧。"
-          icon={MessageSquare}
-          action={
-            <Link to="/gallery" className={buttonClass({ variant: 'primary', size: 'sm' })}>
-              去画廊逛逛
-            </Link>
-          }
-        />
-      )}
-    </section>
-  );
-}
-
 // ─── 模块：通行证授权应用 ──────────────────────────────────────────────────
 
 function AuthorizedAppsModule() {
@@ -1071,6 +848,303 @@ function BadgesModule() {
   return <BadgeWall items={items} showUnearned loading={loading} emptyText="暂无勋章" />;
 }
 
+// ─── 模块：我的关注 ────────────────────────────────────────────────────────
+
+const FOLLOWING_PAGE_SIZE = 20;
+
+function FollowingModule() {
+  const toast = useToast();
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<FollowUserItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [busyUid, setBusyUid] = useState<number | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setFailed(false);
+    api
+      .get<FollowListResponse>('/api/users/me/following', { page, pageSize: FOLLOWING_PAGE_SIZE })
+      .then((result) => {
+        if (!alive) return;
+        setItems(result.items);
+        setTotal(result.total);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setFailed(true);
+        setItems([]);
+        setTotal(0);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [page, reloadKey]);
+
+  // 取关：toggle 接口回读 following=false 后从列表移除
+  const handleUnfollow = async (item: FollowUserItem) => {
+    if (busyUid != null) return;
+    setBusyUid(item.uid);
+    try {
+      const result = await api.post<FollowToggleResponse>(`/api/users/${item.uid}/follow`);
+      if (!result.following) {
+        setItems((prev) => prev.filter((entry) => entry.uid !== item.uid));
+        setTotal((prev) => Math.max(0, prev - 1));
+        toast.success(`已取消关注 ${item.nickname}`);
+      }
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : '取消关注失败，请稍后再试');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <section className="space-y-3">
+        {Array.from({ length: 4 }).map((_, index) => (
+          <div key={index} className="h-20 animate-pulse rounded-2xl border border-white/8 bg-white/[0.03]" />
+        ))}
+      </section>
+    );
+  }
+
+  if (failed) {
+    return (
+      <EmptyState
+        title="暂时读不到关注列表"
+        description="没能读取你关注的创作者，请稍后重试。"
+        icon={RefreshCw}
+        action={
+          <Button variant="secondary" size="sm" onClick={() => setReloadKey((key) => key + 1)}>
+            重试
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (!items.length) {
+    return (
+      <EmptyState
+        title="还没有关注任何创作者"
+        description="去画廊或二创榜单发现喜欢的创作者，关注后他们的新作品会出现在「关注动态」。"
+        icon={UserPlus}
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Link to="/gallery" className={buttonClass({ variant: 'primary', size: 'sm' })}>
+              去画廊找创作者
+            </Link>
+            <Link to="/rankings" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+              看看二创榜单
+            </Link>
+          </div>
+        }
+      />
+    );
+  }
+
+  return (
+    <section className="space-y-4">
+      <div className="space-y-3">
+        {items.map((item) => (
+          <Card key={item.uid} hover={false} className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <Link to={spaceHref(item.uid)} className="flex min-w-0 flex-1 items-center gap-3">
+              <UserAvatar nickname={item.nickname} avatarUrl={item.avatarUrl} size="h-11 w-11" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-ink">{item.nickname}</p>
+                {item.bio ? (
+                  <p className="mt-0.5 line-clamp-1 text-xs text-muted">{item.bio}</p>
+                ) : null}
+                <p className="mt-0.5 text-[11px] text-muted/70">关注于 {formatDate(item.followedAt)}</p>
+              </div>
+            </Link>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="shrink-0"
+              loading={busyUid === item.uid}
+              onClick={() => void handleUnfollow(item)}
+            >
+              取消关注
+            </Button>
+          </Card>
+        ))}
+      </div>
+      <Pagination
+        page={page}
+        total={total}
+        pageSize={FOLLOWING_PAGE_SIZE}
+        onChange={(nextPage) => setPage(nextPage)}
+        label="位创作者"
+      />
+    </section>
+  );
+}
+
+// ─── 模块：我的收藏 ────────────────────────────────────────────────────────
+
+const FAVORITES_PAGE_SIZE = 35;
+
+function FavoritesModule() {
+  const {
+    likePendingIds,
+    resolveLike,
+    toggleLike,
+    handleCommentCountChange,
+    commentCounts,
+    favoritePendingIds,
+    resolveFavorited,
+    toggleFavorite,
+    reset,
+  } = useGalleryInteractions();
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<GalleryImage[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [active, setActive] = useState<GalleryImage | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setFailed(false);
+    api
+      .get<GalleryListResponse>('/api/users/me/favorites', { page, pageSize: FAVORITES_PAGE_SIZE })
+      .then((result) => {
+        if (!alive) return;
+        setItems(result.items);
+        setTotal(result.total);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setFailed(true);
+        setItems([]);
+        setTotal(0);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [page, reloadKey]);
+
+  // 换页/重载后清空点赞/收藏本地覆盖态
+  useEffect(() => {
+    reset();
+  }, [page, reloadKey, reset]);
+
+  // 取消收藏成功后即时从收藏列表移除
+  const handleToggleFavorite = async (image: GalleryImage) => {
+    const result = await toggleFavorite(image);
+    if (result === false) {
+      setItems((prev) => prev.filter((entry) => entry.id !== image.id));
+      setTotal((prev) => Math.max(0, prev - 1));
+    }
+  };
+
+  const displayedImages = items.map((image) => ({
+    ...image,
+    ...resolveLike(image),
+    commentCount: commentCounts[image.id] ?? image.commentCount,
+    favorited: resolveFavorited(image),
+  }));
+  const selectedView = active
+    ? {
+        ...active,
+        ...resolveLike(active),
+        commentCount: commentCounts[active.id] ?? active.commentCount,
+      }
+    : null;
+
+  if (loading) {
+    return (
+      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {Array.from({ length: 8 }).map((_, index) => (
+          <div key={index} className="h-48 animate-pulse rounded-2xl border border-white/8 bg-white/[0.03]" />
+        ))}
+      </section>
+    );
+  }
+
+  if (failed) {
+    return (
+      <EmptyState
+        title="暂时读不到收藏"
+        description="没能读取你收藏的作品，请稍后重试。"
+        icon={RefreshCw}
+        action={
+          <Button variant="secondary" size="sm" onClick={() => setReloadKey((key) => key + 1)}>
+            重试
+          </Button>
+        }
+      />
+    );
+  }
+
+  if (!items.length) {
+    return (
+      <EmptyState
+        title="还没有收藏作品"
+        description="在画廊打开作品详情，点击收藏按钮把喜欢的二创收进这里。"
+        icon={Bookmark}
+        action={
+          <Link to="/gallery" className={buttonClass({ variant: 'primary', size: 'sm' })}>
+            去画廊逛逛
+          </Link>
+        }
+      />
+    );
+  }
+
+  return (
+    <section className="space-y-6">
+      <MasonryGrid
+        items={displayedImages}
+        getId={(item) => item.id}
+        getAspectRatio={(item) =>
+          item.imageWidth && item.imageHeight && item.imageWidth > 0 && item.imageHeight > 0
+            ? item.imageWidth / item.imageHeight
+            : null
+        }
+        renderItem={(item) => (
+          <GalleryCard
+            image={item}
+            likePending={Boolean(likePendingIds[item.id])}
+            onOpen={(target) => setActive(items.find((entry) => entry.id === target.id) ?? target)}
+            onToggleLike={(target) => void toggleLike(target)}
+          />
+        )}
+      />
+      <Pagination
+        page={page}
+        total={total}
+        pageSize={FAVORITES_PAGE_SIZE}
+        onChange={(nextPage) => setPage(nextPage)}
+        label="件作品"
+      />
+      <GalleryDetailModal
+        image={selectedView}
+        likePending={active ? Boolean(likePendingIds[active.id]) : false}
+        onClose={() => setActive(null)}
+        onToggleLike={(target) => void toggleLike(target)}
+        onCommentCountChange={handleCommentCountChange}
+        favorited={active ? resolveFavorited(active) : false}
+        favoritePending={active ? Boolean(favoritePendingIds[active.id]) : false}
+        onToggleFavorite={(target) => void handleToggleFavorite(target)}
+      />
+    </section>
+  );
+}
+
 // ─── 页面：独立模块 ─────────────────────────────────────────────────────────
 
 export default function MePage() {
@@ -1080,8 +1154,8 @@ export default function MePage() {
   const tabParam = (params.get('tab') ?? '').toUpperCase();
   const initialModule: ModuleKey = MODULES.some((module) => module.key === tabParam)
     ? (tabParam as ModuleKey)
-    : 'INTERACTIONS';
-  // 进入页面默认展示「点赞与评论」模块（URL 带合法 tab 时直达对应模块）
+    : 'PROFILE';
+  // 进入页面默认展示「通行证资料」模块（URL 带合法 tab 时直达对应模块）
   const [activeModule, setActiveModule] = useState<ModuleKey>(initialModule);
   // 访问过的模块保持挂载（仅隐藏），切换回来时不丢失编辑中的草稿与列表状态
   const [visited, setVisited] = useState<Record<ModuleKey, boolean>>({
@@ -1089,13 +1163,19 @@ export default function MePage() {
     OAUTH_APPS: false,
     BADGES: false,
     SUBMISSIONS: false,
-    INTERACTIONS: false,
     PENALTY: false,
+    FOLLOWING: false,
+    FAVORITES: false,
     [initialModule]: true,
   });
 
   if (authLoading) {
     return <div className="h-64 animate-pulse rounded-2xl border border-white/8 bg-white/[0.03]" />;
+  }
+
+  // 旧「点赞与评论」模块已并入通知中心：历史链接 /me?tab=interactions 直接重定向（未登录也先去通知中心，由其统一引导登录）
+  if (tabParam === 'INTERACTIONS') {
+    return <Navigate to="/notifications" replace />;
   }
 
   if (!user) {
@@ -1116,7 +1196,7 @@ export default function MePage() {
       <SectionHeading
         eyebrow="My Orbit"
         title="个人中心"
-        description="管理通行证资料与授权应用、追踪投稿审核进度，查看你收到的点赞与评论。"
+        description="管理通行证资料与授权应用、追踪投稿审核进度；收到的点赞、评论与关注动态已并入通知中心。"
       />
 
       <nav
@@ -1166,9 +1246,15 @@ export default function MePage() {
         </div>
       ) : null}
 
-      {visited.INTERACTIONS ? (
-        <div className={activeModule === 'INTERACTIONS' ? '' : 'hidden'}>
-          <ReceivedModule />
+      {visited.FOLLOWING ? (
+        <div className={activeModule === 'FOLLOWING' ? '' : 'hidden'}>
+          <FollowingModule />
+        </div>
+      ) : null}
+
+      {visited.FAVORITES ? (
+        <div className={activeModule === 'FAVORITES' ? '' : 'hidden'}>
+          <FavoritesModule />
         </div>
       ) : null}
 

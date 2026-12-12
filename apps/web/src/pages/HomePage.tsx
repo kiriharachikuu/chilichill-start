@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Globe2,
+  Heart,
   Images,
   MapPin,
   Play,
@@ -16,6 +17,8 @@ import {
   HOME_HERO_FALLBACK,
   HOME_HERO_HTML_SAMPLE,
   type ActivityListResponse,
+  type GalleryRankingItem,
+  type GalleryRankingResponse,
   type Group,
   type GroupListResponse,
   type MetaResponse,
@@ -51,6 +54,8 @@ export default function HomePage() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
   const [activities, setActivities] = useState<ActivityListResponse['items']>([]);
+  // 本周热门二创：取周榜前 6，无快照/请求失败时整块隐藏
+  const [weeklyHot, setWeeklyHot] = useState<GalleryRankingItem[]>([]);
 
   useEffect(() => {
     loadMeta().then(setMeta);
@@ -69,6 +74,10 @@ export default function HomePage() {
       .get<ActivityListResponse>('/api/activities', { page: 1, pageSize: 3 })
       .then((result) => setActivities(result.items ?? []))
       .catch(() => setActivities([]));
+    api
+      .get<GalleryRankingResponse>('/api/gallery/rankings', { period: 'weekly' })
+      .then((result) => setWeeklyHot((result.items ?? []).slice(0, 6)))
+      .catch(() => setWeeklyHot([]));
   }, []);
 
   // 首屏内容后台可改（系统设置 → 首页首屏），留空字段回落到原始文案
@@ -266,6 +275,56 @@ export default function HomePage() {
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {activities.map((activity) => (
                 <ActivityCard key={activity.id} activity={activity} />
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {weeklyHot.length ? (
+          <section className="space-y-6">
+            <SectionHeading
+              eyebrow="Weekly Charts"
+              title="本周热门二创"
+              description="本周获赞最多的粉丝创作，榜单每日更新。"
+              action={
+                <Link to="/rankings" className={buttonClass({ variant: 'ghost', size: 'sm' })}>
+                  查看完整榜单 <ArrowRight className="h-4 w-4" />
+                </Link>
+              }
+            />
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              {weeklyHot.map(({ rank, likeCount, image }) => (
+                <Link
+                  key={image.id}
+                  to={`/gallery?focus=${image.id}`}
+                  className="group flex flex-col border border-space-200 bg-white transition-colors hover:border-amber"
+                >
+                  <span className="relative block aspect-square overflow-hidden border-b border-space-200 bg-space-50">
+                    <img
+                      src={image.imageUrl}
+                      alt={image.title || '画廊作品'}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    <span
+                      className={`absolute left-2 top-2 flex h-6 w-6 items-center justify-center border font-mono text-xs font-black ${
+                        rank <= 3 ? 'border-ink bg-amber text-white' : 'border-space-200 bg-white/90 text-ink'
+                      }`}
+                    >
+                      {rank}
+                    </span>
+                  </span>
+                  <span className="flex flex-1 flex-col gap-1 px-3 py-2.5">
+                    <span className="truncate text-xs font-bold text-ink">{image.title || '未命名作品'}</span>
+                    <span className="flex items-center justify-between gap-2 text-[10px] text-muted">
+                      <span className="truncate">{image.uploader?.nickname ?? '匿名创作者'}</span>
+                      <span className="inline-flex shrink-0 items-center gap-1 font-mono">
+                        <Heart className="h-3 w-3 text-coral" />
+                        {likeCount}
+                      </span>
+                    </span>
+                  </span>
+                </Link>
               ))}
             </div>
           </section>

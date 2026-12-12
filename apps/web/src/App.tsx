@@ -47,6 +47,10 @@ const TagPage = lazy(() => import('./pages/TagPage'));
 // 方向二：通知中心（铃铛入口，登录后可见）
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
 
+// 轻社区：关注动态（登录可见）与二创榜单（公开），懒加载拆分首屏体积
+const FeedPage = lazy(() => import('./pages/FeedPage'));
+const RankingsPage = lazy(() => import('./pages/RankingsPage'));
+
 // 懒加载页面的占位骨架
 const pageFallback = (
   <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
@@ -132,6 +136,22 @@ export default function App() {
                 element={
                   <Suspense fallback={pageFallback}>
                     <NotificationsPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="feed"
+                element={
+                  <Suspense fallback={pageFallback}>
+                    <FeedPage />
+                  </Suspense>
+                }
+              />
+              <Route
+                path="rankings"
+                element={
+                  <Suspense fallback={pageFallback}>
+                    <RankingsPage />
                   </Suspense>
                 }
               />

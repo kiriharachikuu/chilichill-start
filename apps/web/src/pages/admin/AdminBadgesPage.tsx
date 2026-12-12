@@ -6,6 +6,7 @@ import {
   BADGE_GRANT_SOURCE_LABELS,
   badgeAdminInputSchema,
   badgeAdminUpdateSchema,
+  isBehaviorBadgeCondition,
   type AdminBadgeView,
   type BadgeConditionType,
   type BadgeGrantSource,
@@ -34,12 +35,23 @@ interface BadgeFormState {
   icon: string;
   description: string;
   conditionType: BadgeConditionType;
+  /** 行为类（投稿达标/获赞达标）阈值，正整数字符串；非行为类提交时置空 */
+  conditionValue: string;
   enabled: boolean;
   sortOrder: string;
 }
 
 function emptyForm(): BadgeFormState {
-  return { key: '', name: '', icon: '', description: '', conditionType: 'EXTERNAL', enabled: true, sortOrder: '0' };
+  return {
+    key: '',
+    name: '',
+    icon: '',
+    description: '',
+    conditionType: 'EXTERNAL',
+    conditionValue: '',
+    enabled: true,
+    sortOrder: '0',
+  };
 }
 
 function formFromBadge(badge: AdminBadgeView): BadgeFormState {
@@ -49,6 +61,7 @@ function formFromBadge(badge: AdminBadgeView): BadgeFormState {
     icon: badge.icon,
     description: badge.description,
     conditionType: badge.conditionType,
+    conditionValue: badge.conditionValue != null ? String(badge.conditionValue) : '',
     enabled: badge.enabled,
     sortOrder: String(badge.sortOrder),
   };
@@ -151,11 +164,14 @@ export default function AdminBadgesPage() {
     event.preventDefault();
     setServerError(null);
 
+    // 行为类必须带正整数阈值（schema superRefine 校验）；非行为类不提交，服务端置 null
+    const behaviorCondition = isBehaviorBadgeCondition(form.conditionType);
     const fields = {
       name: form.name.trim(),
       description: form.description.trim(),
       icon: form.icon.trim() || undefined,
       conditionType: form.conditionType,
+      conditionValue: behaviorCondition ? Number(form.conditionValue) : undefined,
       enabled: form.enabled,
       sortOrder: Number(form.sortOrder) || 0,
     };
@@ -257,7 +273,7 @@ export default function AdminBadgesPage() {
       <SectionHeading
         eyebrow="Badges"
         title="勋章管理"
-        description="配置成就勋章的名称、图标与获取条件；注册类勋章在新用户注册时自动发放，外部类勋章由接入应用或管理员发放。"
+        description="配置成就勋章的名称、图标与获取条件；注册类勋章在新用户注册时自动发放，行为类（投稿/获赞达标）达到阈值后自动发放，外部类勋章由接入应用或管理员发放。"
         action={
           <Button size="sm" onClick={openCreate}>
             <Award className="h-4 w-4" /> 新建勋章
@@ -310,8 +326,17 @@ export default function AdminBadgesPage() {
                   </td>
                   <td className="px-4 py-3 font-mono text-xs text-muted">{badge.key}</td>
                   <td className="px-4 py-3">
-                    <Badge tone={badge.conditionType === 'REGISTER' ? 'aurora' : 'amber'}>
+                    <Badge
+                      tone={
+                        badge.conditionType === 'REGISTER'
+                          ? 'aurora'
+                          : isBehaviorBadgeCondition(badge.conditionType)
+                            ? 'violet'
+                            : 'amber'
+                      }
+                    >
                       {BADGE_CONDITION_TYPE_LABELS[badge.conditionType]}
+                      {badge.conditionValue != null ? ` ≥ ${badge.conditionValue}` : ''}
                     </Badge>
                   </td>
                   <td className="px-4 py-3">
@@ -400,7 +425,7 @@ export default function AdminBadgesPage() {
             />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="获取条件" hint="注册类在新用户注册时自动发放">
+            <Field label="获取条件" hint="注册类注册时自动发放；行为类达到阈值后自动发放">
               <Select
                 value={form.conditionType}
                 onChange={(event) =>
@@ -426,6 +451,22 @@ export default function AdminBadgesPage() {
               </label>
             </Field>
           </div>
+
+          {/* 行为类条件（投稿达标/获赞达标）才需要达标阈值；非行为类隐藏且不提交 */}
+          {isBehaviorBadgeCondition(form.conditionType) ? (
+            <Field label="达标阈值" required hint="正整数；用户行为累计达到该数值后自动发放">
+              <Input
+                type="number"
+                min={1}
+                step={1}
+                inputMode="numeric"
+                value={form.conditionValue}
+                onChange={(event) => setForm((prev) => ({ ...prev, conditionValue: event.target.value }))}
+                placeholder="如 10"
+                required
+              />
+            </Field>
+          ) : null}
 
           {serverError ? (
             <div className="rounded-xl border border-coral/35 bg-coral/10 px-4 py-3 text-xs text-coral">

@@ -39,8 +39,17 @@ function tagChipColor(name: string): string {
 }
 
 export default function GalleryPage() {
-  const { likePendingIds, resolveLike, toggleLike, handleCommentCountChange, commentCounts, reset } =
-    useGalleryInteractions();
+  const {
+    likePendingIds,
+    resolveLike,
+    toggleLike,
+    handleCommentCountChange,
+    commentCounts,
+    favoritePendingIds,
+    resolveFavorited,
+    toggleFavorite,
+    reset,
+  } = useGalleryInteractions();
   const toast = useToast();
 
   // ===== 筛选状态全部以 URL query 为准（可分享、可回退、刷新保持）=====
@@ -263,12 +272,14 @@ export default function GalleryPage() {
         ...selected,
         ...resolveLike(selected),
         commentCount: commentCounts[selected.id] ?? selected.commentCount,
+        favorited: resolveFavorited?.(selected) ?? selected.favorited,
       }
     : null;
   const displayedImages = images.map((image) => ({
     ...image,
     ...resolveLike(image),
     commentCount: commentCounts[image.id] ?? image.commentCount,
+    favorited: resolveFavorited?.(image) ?? image.favorited,
   }));
 
   // 筛选 pill 按钮的统一样式（与画廊浅色卡片风格一致）
@@ -476,6 +487,9 @@ export default function GalleryPage() {
         onClose={closeDetail}
         onToggleLike={(target) => void toggleLike(target)}
         onCommentCountChange={handleCommentCountChange}
+        favorited={Boolean(selectedView?.favorited)}
+        favoritePending={selected ? Boolean(favoritePendingIds?.[selected.id]) : false}
+        onToggleFavorite={toggleFavorite ? (target) => void toggleFavorite(target) : undefined}
       />
 
       <button

@@ -9,6 +9,7 @@ import {
   consumeAuthorizationCode,
   issueAccessToken,
   issueAuthorizationCode,
+  normalizeScopes,
   resolveAccessToken,
   toBasicUser,
   verifyClient,
@@ -71,7 +72,7 @@ export function oauthRoutes(app: FastifyInstance) {
       },
       redirectUri: query.redirect_uri,
       state: query.state,
-      scope: query.scope ?? 'basic',
+      scope: normalizeScopes(query.scope),
     };
   });
 
@@ -102,7 +103,7 @@ export function oauthRoutes(app: FastifyInstance) {
       return { redirectUrl: appendQuery(body.redirectUri, { error: 'access_denied', state: body.state }) };
     }
 
-    const code = await issueAuthorizationCode(app_.id, user.sub, body.redirectUri);
+    const code = await issueAuthorizationCode(app_.id, user.sub, body.redirectUri, normalizeScopes(body.scope));
     return { redirectUrl: appendQuery(body.redirectUri, { code, state: body.state }) };
   });
 
@@ -126,7 +127,7 @@ export function oauthRoutes(app: FastifyInstance) {
     const body = tokenSchema.parse(request.body ?? {});
 
     const app_ = await verifyClient(body.client_id, body.client_secret);
-    const { userId } = await consumeAuthorizationCode(app_.id, body.code, body.redirect_uri);
+    const { userId, scope } = await consumeAuthorizationCode(app_.id, body.code, body.redirect_uri);
 
     // 令牌签发前再校验用户状态：封号/注销用户不给站外颁发令牌
     const user = await prisma.user.findUnique({
@@ -137,12 +138,12 @@ export function oauthRoutes(app: FastifyInstance) {
       throw new HttpError(400, 'INVALID_GRANT', '授权码无效或已过期');
     }
 
-    const { accessToken, expiresIn } = await issueAccessToken(app_.id, user.id);
+    const { accessToken, expiresIn } = await issueAccessToken(app_.id, user.id, scope);
     return {
       access_token: accessToken,
       token_type: 'Bearer',
       expires_in: expiresIn,
-      scope: 'basic',
+      scope,
       user: toBasicUser(user),
     };
   });
@@ -154,7 +155,25 @@ export function oauthRoutes(app: FastifyInstance) {
       throw new HttpError(401, 'INVALID_TOKEN', '缺少 Bearer 访问令牌');
     }
     const token = authHeader.slice('Bearer '.length).trim();
-    const { user } = await resolveAccessToken(token);
-    return { user };
+    const { user, scope } = await resolveAccessToken(token);
+
+    // 仅当令牌含 badges scope 时附带勋章列表（key/名称/图标/获取时间）
+    if (!scope.split(' ').includes('badges')) {
+      return { user };
+    }
+    const userBadges = await prisma.userBadge.findMany({
+      where: { userId: user.id },
+      include: { badge: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    return {
+      user,
+      badges: userBadges.map((entry) => ({
+        key: entry.badge.key,
+        name: entry.badge.name,
+        icon: entry.badge.icon,
+        grantedAt: entry.createdAt.toISOString(),
+      })),
+    };
   });
 }

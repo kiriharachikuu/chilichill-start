@@ -42,14 +42,25 @@ async function exchangeToken(payload: {
 }
 
 /** 走完整授权确认拿回调地址（含 code） */
-async function authorizeAndConfirm(options?: { redirectUri?: string; approve?: boolean; state?: string }) {
+async function authorizeAndConfirm(options?: {
+  redirectUri?: string;
+  approve?: boolean;
+  state?: string;
+  scope?: string;
+}) {
   const redirectUri = options?.redirectUri ?? CALLBACK;
   const state = options?.state ?? 'st-123456';
   const confirm = await app.inject({
     method: 'POST',
     url: '/api/oauth/authorize/confirm',
     headers: { cookie: `spaceport_token=${userCookie}` },
-    payload: { clientId, redirectUri, state, approve: options?.approve ?? true },
+    payload: {
+      clientId,
+      redirectUri,
+      state,
+      approve: options?.approve ?? true,
+      ...(options?.scope !== undefined ? { scope: options.scope } : {}),
+    },
   });
   expect(confirm.statusCode, confirm.body).toBe(200);
   const { redirectUrl } = confirm.json() as { redirectUrl: string };
@@ -501,5 +512,113 @@ describe('我的授权应用', () => {
   it('未登录访问返回 401', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/users/me/oauth-apps' });
     expect(res.statusCode).toBe(401);
+  });
+});
+
+describe('scope 授权范围', () => {
+  const SCOPE_BADGE_KEY = 'oauth-scope-test';
+
+  afterAll(async () => {
+    // 勋章级联清理 UserBadge
+    await prisma.badge.deleteMany({ where: { key: SCOPE_BADGE_KEY } });
+  });
+
+  it('缺省 scope 规范化为 basic', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/oauth/authorize',
+      query: { client_id: clientId, redirect_uri: CALLBACK, state: 'abc' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as { scope: string }).scope).toBe('basic');
+  });
+
+  it('多值 scope 去重并按声明顺序规范化（basic 在前）', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/oauth/authorize',
+      query: { client_id: clientId, redirect_uri: CALLBACK, state: 'abc', scope: 'badges basic badges' },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as { scope: string }).scope).toBe('basic badges');
+  });
+
+  it('未知 scope 返回 400 INVALID_SCOPE', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/oauth/authorize',
+      query: { client_id: clientId, redirect_uri: CALLBACK, state: 'abc', scope: 'basic email' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: { code: 'INVALID_SCOPE' } });
+  });
+
+  it('confirm 携带未知 scope 返回 400 INVALID_SCOPE', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/oauth/authorize/confirm',
+      headers: { cookie: `spaceport_token=${userCookie}` },
+      payload: { clientId, redirectUri: CALLBACK, state: 'bad-scope', approve: true, scope: 'admin' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: { code: 'INVALID_SCOPE' } });
+  });
+
+  it('badges 授权：token scope 一致，userinfo 附带勋章列表', async () => {
+    const badge = await prisma.badge.create({
+      data: { key: SCOPE_BADGE_KEY, name: 'Scope测试勋章', icon: '🎖️', conditionType: 'EXTERNAL' },
+    });
+    await prisma.userBadge.create({
+      data: { badgeId: badge.id, userId, source: 'ADMIN' },
+    });
+
+    const { redirectUrl } = await authorizeAndConfirm({ state: 'scope-badges', scope: 'badges basic' });
+    const tokenRes = await exchangeToken({
+      client_id: clientId,
+      client_secret: clientSecret,
+      code: extractCode(redirectUrl),
+      redirect_uri: CALLBACK,
+    });
+    expect(tokenRes.statusCode, tokenRes.body).toBe(200);
+    const tokenBody = tokenRes.json() as { access_token: string; scope: string };
+    expect(tokenBody.scope).toBe('basic badges');
+
+    const userinfoRes = await app.inject({
+      method: 'GET',
+      url: '/api/oauth/userinfo',
+      headers: { authorization: `Bearer ${tokenBody.access_token}` },
+    });
+    expect(userinfoRes.statusCode, userinfoRes.body).toBe(200);
+    const body = userinfoRes.json() as {
+      user: { id: string };
+      badges: Array<{ key: string; name: string; icon: string; grantedAt: string }>;
+    };
+    expect(body.user.id).toBe(userId);
+    const granted = body.badges.find((entry) => entry.key === SCOPE_BADGE_KEY);
+    expect(granted).toBeTruthy();
+    expect(granted!.name).toBe('Scope测试勋章');
+    expect(granted!.icon).toBe('🎖️');
+    expect(Number.isNaN(Date.parse(granted!.grantedAt))).toBe(false);
+  });
+
+  it('仅 basic 授权：token scope 为 basic，userinfo 不含 badges 字段', async () => {
+    const { redirectUrl } = await authorizeAndConfirm({ state: 'scope-basic' });
+    const tokenRes = await exchangeToken({
+      client_id: clientId,
+      client_secret: clientSecret,
+      code: extractCode(redirectUrl),
+      redirect_uri: CALLBACK,
+    });
+    expect(tokenRes.statusCode, tokenRes.body).toBe(200);
+    const tokenBody = tokenRes.json() as { access_token: string; scope: string };
+    expect(tokenBody.scope).toBe('basic');
+
+    const userinfoRes = await app.inject({
+      method: 'GET',
+      url: '/api/oauth/userinfo',
+      headers: { authorization: `Bearer ${tokenBody.access_token}` },
+    });
+    expect(userinfoRes.statusCode, userinfoRes.body).toBe(200);
+    expect(userinfoRes.json()).not.toHaveProperty('badges');
   });
 });

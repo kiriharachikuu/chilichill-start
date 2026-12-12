@@ -271,6 +271,73 @@ describe('通知路由', () => {
     const defaults = await app.inject({ method: 'GET', url: '/api/users/me/notifications', ...auth(userA) });
     expect(defaults.json()).toMatchObject({ page: 1, pageSize: 10 });
   });
+
+  it('category 分组筛选：点赞/评论/动态/系统各自命中，可与 unreadOnly 组合，非法分组 400', async () => {
+    // 追加社交通知与评论回复（此时甲已有 3 条已读 + BADGE_GRANTED 未读）
+    await prisma.notification.create({
+      data: {
+        userId: userA.id,
+        type: 'FOLLOW_RECEIVED',
+        title: '新增关注',
+        content: '通知乙 关注了你',
+        linkUrl: '/space/900042',
+      },
+    });
+    await prisma.notification.create({
+      data: {
+        userId: userA.id,
+        type: 'COMMENT_REPLY',
+        title: '评论被回复',
+        content: '通知乙 回复了你的评论：收到',
+        linkUrl: '/gallery?focus=seed-image',
+      },
+    });
+
+    const cases: [string, number][] = [
+      ['LIKE', 1],
+      ['COMMENT', 2],
+      ['SOCIAL', 1],
+      ['SYSTEM', 2],
+    ];
+    for (const [category, total] of cases) {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/users/me/notifications',
+        query: { category },
+        ...auth(userA),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().total, `category=${category}`).toBe(total);
+    }
+
+    // 分组与 unreadOnly 组合：系统组仅 BADGE_GRANTED 未读，评论组仅 COMMENT_REPLY 未读
+    const systemUnread = await app.inject({
+      method: 'GET',
+      url: '/api/users/me/notifications',
+      query: { category: 'SYSTEM', unreadOnly: 'true' },
+      ...auth(userA),
+    });
+    expect(systemUnread.json().total).toBe(1);
+    expect(systemUnread.json().items[0].type).toBe('BADGE_GRANTED');
+
+    const commentUnread = await app.inject({
+      method: 'GET',
+      url: '/api/users/me/notifications',
+      query: { category: 'COMMENT', unreadOnly: 'true' },
+      ...auth(userA),
+    });
+    expect(commentUnread.json().total).toBe(1);
+    expect(commentUnread.json().items[0].type).toBe('COMMENT_REPLY');
+
+    const bad = await app.inject({
+      method: 'GET',
+      url: '/api/users/me/notifications',
+      query: { category: 'FOLLOW' },
+      ...auth(userA),
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } });
+  });
 });
 
 describe('createNotification 服务规则', () => {

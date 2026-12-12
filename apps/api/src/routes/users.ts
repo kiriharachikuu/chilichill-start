@@ -1,9 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import {
   formatLocation,
+  NOTIFICATION_CATEGORIES,
+  NOTIFICATION_CATEGORY_TYPES,
   profileUpdateSchema,
-  ReceivedCommentListResponse,
-  ReceivedLikeListResponse,
+  type FollowListResponse,
+  type FollowToggleResponse,
+  type GalleryListResponse,
   type NotificationItem,
   type NotificationListResponse,
   type NotificationReadAllResponse,
@@ -15,18 +18,19 @@ import {
   type SpaceResourcesResponse,
 } from '@spaceport/shared';
 import { z } from 'zod';
-import { HttpError } from '../lib/errors';
+import { HttpError, isUniqueViolation } from '../lib/errors';
 import { optionalEnumQuery, pageParams, pageQuery, pageSizeQuery } from '../lib/query';
 import {
   galleryUploaderSelect,
   serializeGalleryImage,
   serializeGroup,
   serializeSite,
-  toPublicUploader,
+  viewerFlagsInclude,
   type GalleryImageRow,
 } from '../lib/serialize';
 import { prisma } from '../prisma';
 import { requireUser } from '../plugins/auth';
+import { notifyFollowReceivedInBackground } from '../services/notify';
 import { getPenaltyStatus } from '../services/penalty';
 
 const resourceQuerySchema = z.object({
@@ -35,14 +39,24 @@ const resourceQuerySchema = z.object({
   pageSize: pageSizeQuery(6, 24),
 });
 
-const receivedQuerySchema = z.object({
+// 关注/粉丝列表分页（默认 20）
+const followListQuerySchema = z.object({
   page: pageQuery,
-  pageSize: pageSizeQuery(10, 30),
+  pageSize: pageSizeQuery(20, 50),
 });
 
-// 通知列表：unreadOnly 仅接受 'true' / 'false'，非法值由 Zod 拦截为 400
-const notificationQuerySchema = receivedQuerySchema.extend({
+// 我的收藏分页：口径与画廊列表一致（每页 35）
+const favoriteListQuerySchema = z.object({
+  page: pageQuery,
+  pageSize: pageSizeQuery(35, 35),
+});
+
+// 通知列表：unreadOnly 仅接受 'true' / 'false'，category 按分组筛选，非法值由 Zod 拦截为 400
+const notificationQuerySchema = z.object({
+  page: pageQuery,
+  pageSize: pageSizeQuery(10, 30),
   unreadOnly: optionalEnumQuery(['true', 'false']),
+  category: optionalEnumQuery(NOTIFICATION_CATEGORIES),
 });
 
 function serializeNotification(notification: {
@@ -194,7 +208,11 @@ export function userRoutes(app: FastifyInstance) {
       maxPageSize: 30,
     });
 
-    const where = { userId, ...(query.unreadOnly === 'true' ? { readAt: null } : {}) };
+    const where = {
+      userId,
+      ...(query.unreadOnly === 'true' ? { readAt: null } : {}),
+      ...(query.category ? { type: { in: [...NOTIFICATION_CATEGORY_TYPES[query.category]] } } : {}),
+    };
     const [total, notifications] = await Promise.all([
       prisma.notification.count({ where }),
       prisma.notification.findMany({
@@ -237,116 +255,56 @@ export function userRoutes(app: FastifyInstance) {
     },
   );
 
-  // 收到的点赞：他人对当前用户已发布画廊作品的点赞（排除自己点的），按时间倒序分页
-  app.get('/api/users/me/received-likes', { preHandler: [app.authenticate] }, async (request) => {
-    const userId = requireUser(request).sub;
-    const query = receivedQuerySchema.parse(request.query ?? {});
-    const { page, pageSize, skip, take } = pageParams(query.page, query.pageSize, {
-      pageSize: 10,
-      maxPageSize: 30,
-    });
+  app.get<{ Params: { uid: string } }>(
+    '/api/users/uid/:uid',
+    { preHandler: [app.optionalAuthenticate] },
+    async (request) => {
+      const uid = Number(request.params.uid);
+      if (!Number.isInteger(uid) || uid <= 0) {
+        throw new HttpError(400, 'INVALID_UID', 'uid 格式不正确');
+      }
 
-    const where = { image: { uploaderId: userId, published: true }, userId: { not: userId } };
-    const [total, likes] = await Promise.all([
-      prisma.galleryLike.count({ where }),
-      prisma.galleryLike.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take,
-        include: {
-          user: { select: galleryUploaderSelect },
-          image: { select: { id: true, imageUrl: true, title: true } },
+      const user = await prisma.user.findUnique({
+        where: { uid },
+        include: { _count: { select: { followers: true, following: true } } },
+      });
+      if (!user) {
+        throw new HttpError(404, 'NOT_FOUND', '用户不存在');
+      }
+
+      const where = { uploaderId: user.id, published: true };
+      const viewerId = request.user?.sub ?? null;
+      const [groupCount, siteCount, galleryCount, viewerFollow] = await Promise.all([
+        prisma.group.count({ where }),
+        prisma.site.count({ where }),
+        prisma.galleryImage.count({ where }),
+        viewerId && viewerId !== user.id
+          ? prisma.follow.findUnique({
+              where: { followerId_followeeId: { followerId: viewerId, followeeId: user.id } },
+              select: { id: true },
+            })
+          : Promise.resolve(null),
+      ]);
+
+      return {
+        followerCount: user._count.followers,
+        followingCount: user._count.following,
+        isFollowed: viewerFollow !== null,
+        user: {
+          uid: user.uid,
+          nickname: user.nickname,
+          avatarUrl: user.avatarUrl,
+          bannerUrl: user.bannerUrl,
+          bio: user.bio,
+          province: user.province,
+          city: user.city,
+          location: formatLocation(user.province, user.city) || null,
+          createdAt: user.createdAt.toISOString(),
         },
-      }),
-    ]);
-
-    const response: ReceivedLikeListResponse = {
-      items: likes.map((like) => ({
-        id: like.id,
-        createdAt: like.createdAt.toISOString(),
-        user: toPublicUploader(like.user),
-        image: like.image,
-      })),
-      total,
-      page,
-      pageSize,
-    };
-    return response;
-  });
-
-  // 收到的评论：他人对当前用户已发布画廊作品的评论（排除自己发的），按时间倒序分页
-  app.get('/api/users/me/received-comments', { preHandler: [app.authenticate] }, async (request) => {
-    const userId = requireUser(request).sub;
-    const query = receivedQuerySchema.parse(request.query ?? {});
-    const { page, pageSize, skip, take } = pageParams(query.page, query.pageSize, {
-      pageSize: 10,
-      maxPageSize: 30,
-    });
-
-    const where = { image: { uploaderId: userId, published: true }, userId: { not: userId } };
-    const [total, comments] = await Promise.all([
-      prisma.galleryComment.count({ where }),
-      prisma.galleryComment.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take,
-        include: {
-          user: { select: galleryUploaderSelect },
-          image: { select: { id: true, imageUrl: true, title: true } },
-        },
-      }),
-    ]);
-
-    const response: ReceivedCommentListResponse = {
-      items: comments.map((comment) => ({
-        id: comment.id,
-        content: comment.content,
-        createdAt: comment.createdAt.toISOString(),
-        user: toPublicUploader(comment.user),
-        image: comment.image,
-      })),
-      total,
-      page,
-      pageSize,
-    };
-    return response;
-  });
-
-  app.get<{ Params: { uid: string } }>('/api/users/uid/:uid', async (request) => {
-    const uid = Number(request.params.uid);
-    if (!Number.isInteger(uid) || uid <= 0) {
-      throw new HttpError(400, 'INVALID_UID', 'uid 格式不正确');
-    }
-
-    const user = await prisma.user.findUnique({ where: { uid } });
-    if (!user) {
-      throw new HttpError(404, 'NOT_FOUND', '用户不存在');
-    }
-
-    const where = { uploaderId: user.id, published: true };
-    const [groupCount, siteCount, galleryCount] = await Promise.all([
-      prisma.group.count({ where }),
-      prisma.site.count({ where }),
-      prisma.galleryImage.count({ where }),
-    ]);
-
-    return {
-      user: {
-        uid: user.uid,
-        nickname: user.nickname,
-        avatarUrl: user.avatarUrl,
-        bannerUrl: user.bannerUrl,
-        bio: user.bio,
-        province: user.province,
-        city: user.city,
-        location: formatLocation(user.province, user.city) || null,
-        createdAt: user.createdAt.toISOString(),
-      },
-      counts: { groups: groupCount, sites: siteCount, gallery: galleryCount },
-    };
-  });
+        counts: { groups: groupCount, sites: siteCount, gallery: galleryCount },
+      };
+    },
+  );
 
   // 个人空间资源分页列表：type 区分内容类型，前端 Tab 内分页
   app.get<{ Params: { uid: string } }>(
@@ -398,9 +356,7 @@ export function userRoutes(app: FastifyInstance) {
             include: {
               uploader: { select: galleryUploaderSelect },
               _count: { select: { likes: true, comments: true } },
-              ...(viewerId
-                ? { likes: { where: { userId: viewerId }, select: { userId: true } } }
-                : {}),
+              ...viewerFlagsInclude(viewerId),
             },
           }),
         ]);
@@ -429,4 +385,169 @@ export function userRoutes(app: FastifyInstance) {
       return response;
     },
   );
+
+  // 关注 toggle：已关注则取关，未关注则新增；新关注 best-effort 通知对方（取关不发）
+  app.post<{ Params: { uid: string } }>(
+    '/api/users/:uid/follow',
+    { preHandler: [app.authenticate] },
+    async (request) => {
+      const userId = requireUser(request).sub;
+      const uid = Number(request.params.uid);
+      if (!Number.isInteger(uid) || uid <= 0) {
+        throw new HttpError(400, 'INVALID_UID', 'uid 格式不正确');
+      }
+      const target = await prisma.user.findUnique({ where: { uid }, select: { id: true } });
+      if (!target) {
+        throw new HttpError(404, 'NOT_FOUND', '用户不存在');
+      }
+      if (target.id === userId) {
+        throw new HttpError(400, 'BAD_REQUEST', '不能关注自己');
+      }
+
+      const existing = await prisma.follow.findUnique({
+        where: { followerId_followeeId: { followerId: userId, followeeId: target.id } },
+        select: { id: true },
+      });
+
+      let following: boolean;
+      if (existing) {
+        try {
+          await prisma.follow.delete({ where: { id: existing.id } });
+        } catch (error) {
+          // 并发取关时记录可能已被删除（P2025），视为已取关即可
+          if ((error as { code?: string }).code !== 'P2025') {
+            throw error;
+          }
+        }
+        following = false;
+      } else {
+        following = true;
+        try {
+          await prisma.follow.create({ data: { followerId: userId, followeeId: target.id } });
+        } catch (error) {
+          // 并发双击可能触发唯一约束冲突，视为已关注即可
+          if (!isUniqueViolation(error)) {
+            throw error;
+          }
+        }
+        notifyFollowReceivedInBackground(userId, target.id, request.log);
+      }
+
+      const followerCount = await prisma.follow.count({ where: { followeeId: target.id } });
+      const response: FollowToggleResponse = { following, followerCount };
+      return response;
+    },
+  );
+
+  // 我的关注列表：按关注时间倒序分页
+  app.get('/api/users/me/following', { preHandler: [app.authenticate] }, async (request) => {
+    const userId = requireUser(request).sub;
+    const query = followListQuerySchema.parse(request.query ?? {});
+    const { page, pageSize, skip, take } = pageParams(query.page, query.pageSize, {
+      pageSize: 20,
+      maxPageSize: 50,
+    });
+
+    const where = { followerId: userId };
+    const [total, rows] = await Promise.all([
+      prisma.follow.count({ where }),
+      prisma.follow.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+        include: { followee: { select: { uid: true, nickname: true, avatarUrl: true, bio: true } } },
+      }),
+    ]);
+
+    const response: FollowListResponse = {
+      items: rows.map((row) => ({
+        uid: row.followee.uid ?? 0,
+        nickname: row.followee.nickname,
+        avatarUrl: row.followee.avatarUrl,
+        bio: row.followee.bio ?? '',
+        followedAt: row.createdAt.toISOString(),
+      })),
+      total,
+      page,
+      pageSize,
+    };
+    return response;
+  });
+
+  // 我的粉丝列表：按被关注时间倒序分页
+  app.get('/api/users/me/followers', { preHandler: [app.authenticate] }, async (request) => {
+    const userId = requireUser(request).sub;
+    const query = followListQuerySchema.parse(request.query ?? {});
+    const { page, pageSize, skip, take } = pageParams(query.page, query.pageSize, {
+      pageSize: 20,
+      maxPageSize: 50,
+    });
+
+    const where = { followeeId: userId };
+    const [total, rows] = await Promise.all([
+      prisma.follow.count({ where }),
+      prisma.follow.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+        include: { follower: { select: { uid: true, nickname: true, avatarUrl: true, bio: true } } },
+      }),
+    ]);
+
+    const response: FollowListResponse = {
+      items: rows.map((row) => ({
+        uid: row.follower.uid ?? 0,
+        nickname: row.follower.nickname,
+        avatarUrl: row.follower.avatarUrl,
+        bio: row.follower.bio ?? '',
+        followedAt: row.createdAt.toISOString(),
+      })),
+      total,
+      page,
+      pageSize,
+    };
+    return response;
+  });
+
+  // 我的收藏列表：结构与画廊列表完全一致（含 liked/favorited），按收藏时间倒序；
+  // 已下架（未发布）作品不展示
+  app.get('/api/users/me/favorites', { preHandler: [app.authenticate] }, async (request) => {
+    const userId = requireUser(request).sub;
+    const query = favoriteListQuerySchema.parse(request.query ?? {});
+    const { page, pageSize, skip, take } = pageParams(query.page, query.pageSize, {
+      pageSize: 35,
+      maxPageSize: 35,
+    });
+
+    const where = { userId, image: { published: true } };
+    const [total, favorites] = await Promise.all([
+      prisma.galleryFavorite.count({ where }),
+      prisma.galleryFavorite.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take,
+        include: {
+          image: {
+            include: {
+              uploader: { select: galleryUploaderSelect },
+              _count: { select: { likes: true, comments: true } },
+              ...viewerFlagsInclude(userId),
+            },
+          },
+        },
+      }),
+    ]);
+
+    const response: GalleryListResponse = {
+      items: favorites.map((favorite) => serializeGalleryImage(favorite.image, userId)),
+      total,
+      page,
+      pageSize,
+      hasMore: skip + take < total,
+    };
+    return response;
+  });
 }

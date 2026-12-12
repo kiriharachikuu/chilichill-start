@@ -39,11 +39,17 @@ import { seoRoutes } from './routes/seo';
 import { submissionsRoutes } from './routes/submissions';
 import { oauthRoutes } from './routes/oauth';
 import { openBadgeRoutes } from './routes/open-badges';
+import { openDataRoutes } from './routes/open-data';
 import { tagsRoutes } from './routes/tags';
 import { uploadRoutes } from './routes/uploads';
 import { userRoutes } from './routes/users';
 import { qqBotWebhookRoutes } from './routes/qq-bot-webhook';
-import { rescheduleQQBotDailyReport, stopQQBotDailyReport } from './services/qq-bot/scheduler';
+import {
+  rescheduleQQBotDailyReport,
+  scheduleGalleryRankings,
+  stopGalleryRankings,
+  stopQQBotDailyReport,
+} from './services/qq-bot/scheduler';
 import { startQQBotWS, stopQQBotWS } from './services/qq-bot/ws-client';
 import { setMailConfigProvider } from './services/mail/mailer';
 import { getStoredMailSettings } from './services/mail/settings';
@@ -127,6 +133,7 @@ export async function buildApp() {
   submissionsRoutes(app);
   oauthRoutes(app);
   openBadgeRoutes(app);
+  openDataRoutes(app);
   qqBotWebhookRoutes(app);
   adminTagsRoutes(app);
   adminRulesRoutes(app);
@@ -151,6 +158,10 @@ export async function buildApp() {
     app.log.error({ err: error }, 'QQ 机器人日报调度注册失败');
   }
   app.addHook('onClose', stopQQBotDailyReport);
+
+  // 画廊榜单快照：每日 03:30（上海时区）生成周榜 + 月榜；测试环境内部自动跳过
+  scheduleGalleryRankings();
+  app.addHook('onClose', stopGalleryRankings);
 
   // QQ 群事件 WebSocket：实时捕获机器人所在群 openid（未配置/未启用时内部自动跳过）
   startQQBotWS(app.log);
