@@ -12,6 +12,8 @@ import {
   Menu,
   X,
   ChevronRight,
+  ChevronDown,
+  Compass,
   ShieldCheck,
   LogOut,
   Heart,
@@ -37,10 +39,14 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { to: '/', label: '首页', english: 'HOME', icon: <LayoutDashboard className="h-5 w-5" /> },
-  { to: '/activities', label: '活动', english: 'EVENTS', icon: <CalendarDays className="h-5 w-5" /> },
+];
+
+/** 「发现」二级分组：浏览型入口，画廊 / 群舱 / 活动 / 二创榜单 / 站点 */
+const discoverItems: NavItem[] = [
   { to: '/gallery', label: '画廊', english: 'GALLERY', icon: <Images className="h-5 w-5" /> },
-  { to: '/rankings', label: '二创榜单', english: 'CHARTS', icon: <Trophy className="h-5 w-5" /> },
   { to: '/groups', label: '群舱', english: 'GROUPS', icon: <Users className="h-5 w-5" /> },
+  { to: '/activities', label: '活动', english: 'EVENTS', icon: <CalendarDays className="h-5 w-5" /> },
+  { to: '/rankings', label: '二创榜单', english: 'CHARTS', icon: <Trophy className="h-5 w-5" /> },
   { to: '/sites', label: '站点', english: 'SITES', icon: <Globe2 className="h-5 w-5" /> },
 ];
 
@@ -48,6 +54,9 @@ const authNavItems: NavItem[] = [
   { to: '/feed', label: '关注动态', english: 'FEED', icon: <Rss className="h-5 w-5" /> },
   { to: '/me', label: '我的', english: 'ME', icon: <UserCircle className="h-5 w-5" /> },
 ];
+
+/** 「发现」组覆盖的路由前缀：命中任一前缀时分组自动展开 */
+const discoverRoutes = ['/gallery', '/groups', '/activities', '/rankings', '/sites'];
 
 /** 通知铃铛入口：仅登录态渲染，未读数以红底数字角标展示（>99 显示 99+） */
 function NotificationBellLink({ count }: { count: number }) {
@@ -81,6 +90,16 @@ export default function AppShell() {
   const unreadCount = useUnreadNotificationCount(user);
   // 后台管理入口：审核组（MODERATOR）及以上可见，与权限配置表 review:view 对齐
   const canAccessAdmin = hasPermission(user?.role, PERMISSIONS.REVIEW_VIEW);
+
+  // 「发现」二级分组：进入组内路由（含详情页）时自动展开，其余由用户手动开合
+  const [discoverOpen, setDiscoverOpen] = useState(() =>
+    discoverRoutes.some((route) => location.pathname.startsWith(route)),
+  );
+  useEffect(() => {
+    if (discoverRoutes.some((route) => location.pathname.startsWith(route))) {
+      setDiscoverOpen(true);
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -128,8 +147,8 @@ export default function AppShell() {
   return (
     <LoginDialogProvider loginOpen={loginOpen} setLoginOpen={setLoginOpen}>
       <div className="min-h-screen bg-space-50 text-ink">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[230px] flex-col border-r-2 border-ink bg-white lg:flex">
-        <div className="border-b border-ink px-5 py-5">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[230px] flex-col overflow-hidden border-r-2 border-ink bg-white lg:flex">
+        <div className="shrink-0 border-b border-ink px-5 py-4">
           <Link to="/" className="flex min-w-0 items-center gap-3">
             <img src="/logo.png" alt="厚嘴唇空间站" className="h-10 w-10 shrink-0 object-contain" />
             <div className="min-w-0">
@@ -142,7 +161,7 @@ export default function AppShell() {
         </div>
 
         {/* 全站搜索入口：回车提交跳转 /search?q= */}
-        <form onSubmit={handleSearchSubmit} role="search" className="border-b border-ink px-4 py-3">
+        <form onSubmit={handleSearchSubmit} role="search" className="shrink-0 border-b border-ink px-4 py-3">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-space-300" />
             <input
@@ -157,7 +176,7 @@ export default function AppShell() {
           </div>
         </form>
 
-        <nav className="flex-1 px-0 py-4">
+        <nav aria-label="主导航" className="min-h-0 flex-1 overflow-y-auto px-0 py-4">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
@@ -165,7 +184,7 @@ export default function AppShell() {
               end={item.to === '/'}
               className={({ isActive }) =>
                 [
-                  'flex h-12 items-center justify-between border-l-4 px-5 text-[15px] font-extrabold transition-colors',
+                  'flex h-10 items-center justify-between border-l-4 px-5 text-sm font-extrabold transition-colors',
                   isActive
                     ? 'border-amber bg-amber-50 text-amber-600'
                     : 'border-transparent text-space-600 hover:bg-space-50 hover:text-ink',
@@ -180,6 +199,47 @@ export default function AppShell() {
             </NavLink>
           ))}
 
+          {/* 「发现」二级分组：收纳画廊 / 群舱 / 活动 / 二创榜单 / 站点 */}
+          <button
+            type="button"
+            onClick={() => setDiscoverOpen((open) => !open)}
+            aria-expanded={discoverOpen}
+            className="flex h-10 w-full items-center justify-between border-l-4 border-transparent px-5 text-sm font-extrabold text-space-600 transition-colors hover:bg-space-50 hover:text-ink"
+          >
+            <span className="flex items-center gap-3">
+              <Compass className="h-5 w-5" />
+              发现
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 text-space-300 transition-transform ${discoverOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+
+          {discoverOpen && (
+            <>
+              {discoverItems.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    [
+                      'flex h-10 items-center justify-between border-l-4 pl-10 pr-5 text-sm font-bold transition-colors',
+                      isActive
+                        ? 'border-amber bg-amber-50 text-amber-600'
+                        : 'border-transparent text-space-600 hover:bg-space-50 hover:text-ink',
+                    ].join(' ')
+                  }
+                >
+                  <span className="flex items-center gap-3">
+                    {item.icon}
+                    {item.label}
+                  </span>
+                  <span className="font-mono text-[9px] font-bold text-space-300">{item.english}</span>
+                </NavLink>
+              ))}
+            </>
+          )}
+
           {isAuthenticated &&
             authNavItems.map((item) => (
               <NavLink
@@ -187,7 +247,7 @@ export default function AppShell() {
                 to={item.to}
                 className={({ isActive }) =>
                   [
-                    'flex h-12 items-center justify-between border-l-4 px-5 text-[15px] font-extrabold transition-colors',
+                    'flex h-10 items-center justify-between border-l-4 px-5 text-sm font-extrabold transition-colors',
                     isActive
                       ? 'border-amber bg-amber-50 text-amber-600'
                       : 'border-transparent text-space-600 hover:bg-space-50 hover:text-ink',
@@ -205,7 +265,7 @@ export default function AppShell() {
         </nav>
 
         {isAuthenticated ? (
-          <div className="space-y-2 px-4 pb-4">
+          <div className="shrink-0 space-y-2 px-4 pb-3">
             {canAccessAdmin && (
               <Link
                 to="/admin"
@@ -225,7 +285,7 @@ export default function AppShell() {
           </div>
         ) : null}
 
-        <div className="border-t border-ink p-4">
+        <div className="shrink-0 border-t border-ink p-4">
           {isAuthenticated ? (
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-xs">
@@ -372,7 +432,7 @@ export default function AppShell() {
             </button>
           </div>
 
-          <nav className="flex-1 overflow-y-auto py-3">
+          <nav aria-label="航线索引" className="min-h-0 flex-1 overflow-y-auto py-3">
             {navItems.map((item) => (
               <NavLink
                 key={item.to}
@@ -394,6 +454,47 @@ export default function AppShell() {
                 <ChevronRight className="h-4 w-4 text-space-300" />
               </NavLink>
             ))}
+
+            {/* 「发现」二级分组（移动端抽屉）：与桌面侧栏同结构 */}
+            <button
+              type="button"
+              onClick={() => setDiscoverOpen((open) => !open)}
+              aria-expanded={discoverOpen}
+              className="flex h-14 w-full items-center justify-between border-b border-space-200 px-5 text-lg font-black text-space-700 transition-colors"
+            >
+              <span className="flex items-center gap-3">
+                <Compass className="h-5 w-5" />
+                发现
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 text-space-300 transition-transform ${discoverOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {discoverOpen && (
+              <>
+                {discoverItems.map((item) => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    className={({ isActive }) =>
+                      [
+                        'flex h-14 items-center justify-between border-b border-space-200 pl-12 pr-5 text-lg font-black transition-colors',
+                        isActive
+                          ? 'border-l-4 border-amber bg-amber-50 text-amber-600'
+                          : 'border-l-4 border-transparent text-space-700 hover:bg-space-50',
+                      ].join(' ')
+                    }
+                  >
+                    <span className="flex items-center gap-3">
+                      {item.icon}
+                      {item.label}
+                    </span>
+                    <ChevronRight className="h-4 w-4 text-space-300" />
+                  </NavLink>
+                ))}
+              </>
+            )}
 
             {isAuthenticated &&
               authNavItems.map((item) => (
