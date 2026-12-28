@@ -7,7 +7,8 @@ export const EMPTY_META: MetaResponse = {
   tags: { group: [], sites: [] },
   stats: { groups: 0, sites: 0, galleryImages: 0, pendingSubmissions: 0, latestContentAt: null },
   modules: [],
-  registration: { emailCodeRequired: true },
+  registration: { emailCodeRequired: true, registrationClosed: false },
+  maintenance: { enabled: false },
   about: SITE_SETTINGS_EMPTY,
   hero: HOME_HERO_EMPTY,
 };
@@ -24,6 +25,7 @@ function normalizeMeta(data: Partial<MetaResponse> | null | undefined): MetaResp
     stats: { ...EMPTY_META.stats, ...data.stats },
     modules: data.modules ?? [],
     registration: data.registration ?? EMPTY_META.registration,
+    maintenance: data.maintenance ?? EMPTY_META.maintenance,
     about: { ...EMPTY_META.about, ...data.about },
     hero: { ...EMPTY_META.hero, ...data.hero },
   };

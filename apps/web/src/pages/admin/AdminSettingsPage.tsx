@@ -12,6 +12,8 @@ import {
   Save,
   ShieldCheck,
   UserRoundPlus,
+  UserRoundX,
+  Wrench,
   Globe,
 } from 'lucide-react';
 import {
@@ -27,6 +29,7 @@ import {
   type HomeHeroLayout,
   type HomeHeroSettings,
   type MailSettings,
+  type MaintenanceSettings,
   type NotificationSettings,
   type RegistrationSettings,
   type SiteSettings,
@@ -374,6 +377,7 @@ export default function AdminSettingsPage() {
       <HeroSettingsCard />
       <SiteSettingsCard />
       <RegistrationSettingsCard />
+      <MaintenanceSettingsCard />
       <MailSettingsCard />
       <NotificationSettingsCard />
     </div>
@@ -882,10 +886,11 @@ function HeroSettingsCard() {
   );
 }
 
-// 注册设置：注册邮箱验证码开关
+// 注册设置：注册开关（开放/停止）+ 注册邮箱验证码开关
 function RegistrationSettingsCard() {
   const toast = useToast();
   const [emailCodeRequired, setEmailCodeRequired] = useState(true);
+  const [registrationClosed, setRegistrationClosed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -896,6 +901,7 @@ function RegistrationSettingsCard() {
     try {
       const res = await api.get<{ item: RegistrationSettings }>('/api/admin/settings/registration');
       setEmailCodeRequired(res.item.emailCodeRequired);
+      setRegistrationClosed(res.item.registrationClosed);
     } catch {
       setFailed(true);
     } finally {
@@ -913,6 +919,7 @@ function RegistrationSettingsCard() {
     try {
       await api.put<{ item: RegistrationSettings }>('/api/admin/settings/registration', {
         emailCodeRequired,
+        registrationClosed,
       });
       clearMetaCache();
       toast.success('注册设置已保存并生效');
@@ -921,7 +928,7 @@ function RegistrationSettingsCard() {
     } finally {
       setSaving(false);
     }
-  }, [saving, emailCodeRequired, toast]);
+  }, [saving, emailCodeRequired, registrationClosed, toast]);
 
   if (loading) {
     return (
@@ -946,6 +953,42 @@ function RegistrationSettingsCard() {
         <UserRoundPlus className="h-4 w-4 text-amber" />
         注册设置
       </p>
+      <Field label="注册开关" hint="停止后前台注册入口会提示未开放，已注册用户不受影响；保存后立即生效">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {([false, true] as const).map((value) => {
+            const active = registrationClosed === value;
+            const open = value === false;
+            return (
+              <button
+                key={String(value)}
+                type="button"
+                onClick={() => setRegistrationClosed(value)}
+                className={`flex flex-col items-start gap-2 rounded-xl border px-4 py-3.5 text-left transition ${
+                  active
+                    ? open
+                      ? 'border-emerald-400/70 bg-emerald-400/10'
+                      : 'border-red-400/70 bg-red-400/10'
+                    : 'border-white/10 bg-white/[0.04] hover:border-white/25'
+                }`}
+              >
+                <span className="flex w-full items-center gap-2 text-sm font-extrabold text-ink">
+                  {open ? (
+                    <UserRoundPlus className={`h-4 w-4 ${active ? 'text-emerald-400' : 'text-muted'}`} />
+                  ) : (
+                    <UserRoundX className={`h-4 w-4 ${active ? 'text-red-400' : 'text-muted'}`} />
+                  )}
+                  {open ? '开放注册' : '停止注册'}
+                </span>
+                <span className="text-[11px] leading-snug text-muted">
+                  {open
+                    ? '新用户可正常注册加入空间站（日常推荐状态）'
+                    : '暂时关闭注册入口，适用于防刷、内测或活动期管控'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </Field>
       <Field label="注册邮箱验证码" hint="保存后立即生效，注册页会在下次打开时读取最新开关">
         <div className="grid gap-3 sm:grid-cols-2">
           {([true, false] as const).map((value) => {
@@ -967,6 +1010,119 @@ function RegistrationSettingsCard() {
                   {value
                     ? '注册前先向邮箱发送 6 位验证码，防止恶意批量注册'
                     : '注册仅凭邮箱与密码，适合未配置邮件服务的部署'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </Field>
+      <div className="flex items-center justify-end border-t border-white/10 pt-4">
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={saving}
+          icon={saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+          onClick={() => void save()}
+        >
+          {saving ? '保存中…' : '保存设置'}
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+// 维护模式：开启后除管理员外全站展示维护页，后端停止向非管理员返回业务数据
+function MaintenanceSettingsCard() {
+  const toast = useToast();
+  const [enabled, setEnabled] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const fetchSettings = useCallback(async () => {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const res = await api.get<{ item: MaintenanceSettings }>('/api/admin/settings/maintenance');
+      setEnabled(res.item.enabled);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchSettings();
+  }, [fetchSettings]);
+
+  const save = useCallback(async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await api.put<{ item: MaintenanceSettings }>('/api/admin/settings/maintenance', { enabled });
+      clearMetaCache();
+      toast.success(enabled ? '维护模式已开启并生效' : '维护模式已关闭，站点恢复正常访问');
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.message : '保存失败，请稍后再试');
+    } finally {
+      setSaving(false);
+    }
+  }, [saving, enabled, toast]);
+
+  if (loading) {
+    return (
+      <Card className="flex items-center justify-center px-4 py-10 text-sm text-muted">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 维护模式加载中…
+      </Card>
+    );
+  }
+  if (failed) {
+    return (
+      <Card className="flex items-center justify-center gap-3 px-4 py-10 text-sm text-muted">
+        维护模式加载失败
+        <Button variant="ghost" size="sm" onClick={() => void fetchSettings()}>
+          重试
+        </Button>
+      </Card>
+    );
+  }
+  return (
+    <Card className="space-y-6 p-5 sm:p-6">
+      <p className="flex items-center gap-2 text-sm font-extrabold text-ink">
+        <Wrench className="h-4 w-4 text-amber" />
+        维护模式
+      </p>
+      <Field label="站点状态" hint="保存后立即生效：开启时普通用户访问全站均为「维护中」，管理员不受影响">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {([false, true] as const).map((value) => {
+            const active = enabled === value;
+            const maintenance = value === true;
+            return (
+              <button
+                key={String(value)}
+                type="button"
+                onClick={() => setEnabled(value)}
+                className={`flex flex-col items-start gap-2 rounded-xl border px-4 py-3.5 text-left transition ${
+                  active
+                    ? maintenance
+                      ? 'border-red-400/70 bg-red-400/10'
+                      : 'border-emerald-400/70 bg-emerald-400/10'
+                    : 'border-white/10 bg-white/[0.04] hover:border-white/25'
+                }`}
+              >
+                <span className="flex w-full items-center gap-2 text-sm font-extrabold text-ink">
+                  {maintenance ? (
+                    <Wrench className={`h-4 w-4 ${active ? 'text-red-400' : 'text-muted'}`} />
+                  ) : (
+                    <ShieldCheck className={`h-4 w-4 ${active ? 'text-emerald-400' : 'text-muted'}`} />
+                  )}
+                  {maintenance ? '维护模式' : '正常运行'}
+                </span>
+                <span className="text-[11px] leading-snug text-muted">
+                  {maintenance
+                    ? '全站对普通用户展示维护页，后端停止返回业务数据；管理员仍可正常访问与操作'
+                    : '站点对所有人正常开放（日常推荐状态）'}
                 </span>
               </button>
             );

@@ -4,11 +4,13 @@ import {
   STORAGE_SECRET_KEEP,
   homeHeroSettingsSchema,
   mailSettingsSchema,
+  maintenanceSettingsSchema,
   notificationSettingsSchema,
   registrationSettingsSchema,
   siteSettingsSchema,
   storageSettingsSchema,
   type HomeHeroSettings,
+  type MaintenanceSettings,
   type NotificationSettings,
   type RegistrationSettings,
   type SiteSettings,
@@ -20,6 +22,10 @@ import {
   saveStoredMailSettings,
   type StoredMailSettings,
 } from '../../services/mail/settings';
+import {
+  getStoredMaintenanceSettings,
+  saveStoredMaintenanceSettings,
+} from '../../services/maintenance-settings';
 import {
   getStoredNotificationSettings,
   saveStoredNotificationSettings,
@@ -176,6 +182,19 @@ export function adminSettingsRoutes(app: FastifyInstance) {
   app.put('/api/admin/settings/registration', { preHandler: [app.requireAdmin] }, async (request) => {
     const input = registrationSettingsSchema.parse(request.body ?? {});
     const item: RegistrationSettings = await saveStoredRegistrationSettings(input);
+    return { item };
+  });
+
+  // ---- 维护模式（开启后除管理员外全站维护中，后端停止返回业务数据）----
+
+  app.get('/api/admin/settings/maintenance', { preHandler: [app.requireAdmin] }, async () => {
+    const item = await getStoredMaintenanceSettings();
+    return { item };
+  });
+
+  app.put('/api/admin/settings/maintenance', { preHandler: [app.requireAdmin] }, async (request) => {
+    const input = maintenanceSettingsSchema.parse(request.body ?? {});
+    const item: MaintenanceSettings = await saveStoredMaintenanceSettings(input);
     return { item };
   });
 

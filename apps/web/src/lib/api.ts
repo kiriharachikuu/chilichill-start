@@ -47,6 +47,19 @@ export function onUnauthorized(listener: UnauthorizedListener): () => void {
   };
 }
 
+// ===== 维护模式全局处理 =====
+// 后端维护闸门返回 503 MAINTENANCE_MODE 时通知监听方（MaintenanceGate）
+// 全屏切换到维护页；管理员不会被拦截，因此不会误触发。
+type MaintenanceListener = () => void;
+const maintenanceListeners = new Set<MaintenanceListener>();
+
+export function onMaintenance(listener: MaintenanceListener): () => void {
+  maintenanceListeners.add(listener);
+  return () => {
+    maintenanceListeners.delete(listener);
+  };
+}
+
 function buildUrl(path: string, query?: QueryParams): string {
   if (!query) {
     return path;
@@ -134,6 +147,13 @@ async function requestOnce<T>(options: RequestOptions): Promise<T> {
 
     if (response.status === 401 && !path.startsWith('/api/auth/')) {
       for (const listener of unauthorizedListeners) {
+        listener();
+      }
+    }
+
+    // 维护模式：后端闸门拦截非管理员请求时统一触发全屏维护页
+    if (code === 'MAINTENANCE_MODE') {
+      for (const listener of maintenanceListeners) {
         listener();
       }
     }

@@ -68,6 +68,8 @@ function LoginModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [submitting, setSubmitting] = useState(false);
   // 注册是否需要邮箱验证码由后台「注册设置」控制，默认 true 与历史行为一致
   const [emailCodeRequired, setEmailCodeRequired] = useState(true);
+  // 后台停止注册开关：开启后注册页展示提示并禁用提交
+  const [registrationClosed, setRegistrationClosed] = useState(false);
   const { login, register } = useAuth();
   const toast = useToast();
 
@@ -76,7 +78,10 @@ function LoginModal({ open, onClose }: { open: boolean; onClose: () => void }) {
     if (!open) return;
     let alive = true;
     void loadMeta().then((meta) => {
-      if (alive) setEmailCodeRequired(meta.registration.emailCodeRequired);
+      if (alive) {
+        setEmailCodeRequired(meta.registration.emailCodeRequired);
+        setRegistrationClosed(meta.registration.registrationClosed);
+      }
     });
     return () => {
       alive = false;
@@ -154,6 +159,9 @@ function LoginModal({ open, onClose }: { open: boolean; onClose: () => void }) {
       </div>
 
       <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
+        {tab === 'register' && registrationClosed ? (
+          <Alert variant="warning">当前未开放注册，请稍后再来，或先登录已有通行证。</Alert>
+        ) : null}
         {tab === 'register' ? (
           <Field label="昵称" required error={errors.nickname}>
             <div className="relative">
@@ -257,7 +265,7 @@ function LoginModal({ open, onClose }: { open: boolean; onClose: () => void }) {
           fullWidth
           size="lg"
           loading={submitting}
-          disabled={tab === 'register' && !agreed}
+          disabled={tab === 'register' && (registrationClosed || !agreed)}
         >
           {tab === 'login' ? '登舱' : tab === 'register' ? '创建通行证' : '重置密码'}
         </Button>

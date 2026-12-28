@@ -3,6 +3,7 @@ import { REGIONS, type MetaResponse, type NavModule } from '@spaceport/shared';
 import { toTag } from '../lib/serialize';
 import { prisma } from '../prisma';
 import { getStoredRegistrationSettings } from '../services/registration-settings';
+import { getStoredMaintenanceSettings } from '../services/maintenance-settings';
 import { getStoredSiteSettings } from '../services/site-settings';
 import { getStoredHomeHero } from '../services/home-hero';
 
@@ -17,6 +18,12 @@ export function metaRoutes(app: FastifyInstance) {
   // pendingSubmissions（待审核数）是运营敏感数据，仅 ADMIN/MODERATOR 可见，其他身份一律返回 0
   app.get('/api/meta', { preHandler: [app.optionalAuthenticate] }, async (request) => {
     const canSeePending = request.user?.role === 'ADMIN' || request.user?.role === 'MODERATOR';
+
+    const maintenanceSettings = await getStoredMaintenanceSettings();
+    // 维护模式下非管理员只下发维护标记，其余业务数据一律不返回；管理员仍可正常浏览
+    if (maintenanceSettings.enabled && request.user?.role !== 'ADMIN') {
+      return { maintenance: { enabled: true } };
+    }
 
     const [cityCounts, cities, groupTags, siteTags, groups, sites, galleryImages, pendingSubmissions, registrationSettings, siteSettings, homeHero, regionGroupCounts, latestGroup, latestSite, latestImage] =
       await Promise.all([
@@ -82,7 +89,11 @@ export function metaRoutes(app: FastifyInstance) {
         latestContentAt: latestContentAt ? latestContentAt.toISOString() : null,
       },
       modules: MODULES,
-      registration: { emailCodeRequired: registrationSettings.emailCodeRequired },
+      registration: {
+        emailCodeRequired: registrationSettings.emailCodeRequired,
+        registrationClosed: registrationSettings.registrationClosed,
+      },
+      maintenance: { enabled: maintenanceSettings.enabled },
       about: siteSettings,
       hero: homeHero,
     };

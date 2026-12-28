@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useRef } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import AppShell from './components/AppShell';
+import MaintenanceGate from './components/MaintenanceGate';
 import ProtectedAdminRoute from './components/ProtectedAdminRoute';
 import { ToastProvider } from './components/Toast';
 import { AuthProvider, useAuth } from './lib/auth';
@@ -103,8 +104,9 @@ export default function App() {
     <AuthProvider>
       <BootController />
       <BrowserRouter>
-        <ToastProvider>
-          <Routes>
+        <MaintenanceGate>
+          <ToastProvider>
+            <Routes>
             <Route element={<AppShell />}>
               <Route index element={<HomePage />} />
               <Route path="groups" element={<GroupsPage />} />
@@ -187,7 +189,8 @@ export default function App() {
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Routes>
-        </ToastProvider>
+          </ToastProvider>
+        </MaintenanceGate>
       </BrowserRouter>
     </AuthProvider>
   );

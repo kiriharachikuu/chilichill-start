@@ -298,7 +298,9 @@ export interface MetaResponse {
     latestContentAt: string | null;
   };
   modules: NavModule[];
-  registration: { emailCodeRequired: boolean };
+  registration: { emailCodeRequired: boolean; registrationClosed: boolean };
+  // 维护模式开关：开启时 meta 只返回该标记，其余字段由前端兜底为空
+  maintenance: { enabled: boolean };
   // 站点信息（备案号/联系邮箱/赞助支持），About 页从 meta 读取，后台「站点信息」可改
   about: SiteSettings;
   // 首页首屏内容，后台「首页首屏」可改，留空字段前台用原始文案兜底
@@ -1036,10 +1038,21 @@ export type MailSettingsInput = z.infer<typeof mailSettingsSchema>;
 // 注册设置（后台可改）
 export interface RegistrationSettings {
   emailCodeRequired: boolean;
+  registrationClosed: boolean;
 }
 
 export const registrationSettingsSchema = z.object({
   emailCodeRequired: z.boolean({ error: '请选择注册是否需要邮箱验证码' }),
+  registrationClosed: z.boolean({ error: '请选择是否开放注册' }),
+});
+
+// 维护模式（后台可改）：开启后除管理员外全站展示维护页，后端停止返回业务数据
+export interface MaintenanceSettings {
+  enabled: boolean;
+}
+
+export const maintenanceSettingsSchema = z.object({
+  enabled: z.boolean({ error: '请选择是否开启维护模式' }),
 });
 
 // 站点信息设置（About 页展示内容：备案号、联系邮箱、赞助支持，后台可改；均为可选，留空不展示）

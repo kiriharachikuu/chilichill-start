@@ -161,8 +161,14 @@ export function authRoutes(app: FastifyInstance) {
   app.post('/api/auth/email-code', async (request, reply) => {
     const body = emailSchema.parse(request.body ?? {});
 
+    // 后台停止注册时不再发送验证码
+    const registrationSettings = await getStoredRegistrationSettings();
+    if (registrationSettings.registrationClosed) {
+      throw new HttpError(403, 'REGISTRATION_CLOSED', '当前未开放注册，请稍后再试');
+    }
+
     // 后台关闭注册邮箱验证码时，本接口不再发送
-    if (!(await getStoredRegistrationSettings()).emailCodeRequired) {
+    if (!registrationSettings.emailCodeRequired) {
       throw new HttpError(400, 'CODE_DISABLED', '注册邮箱验证码未开启，可直接注册');
     }
 
@@ -189,8 +195,13 @@ export function authRoutes(app: FastifyInstance) {
       throw new HttpError(409, 'EMAIL_TAKEN', '该邮箱已注册');
     }
 
-    // 注册邮箱验证码开关（后台可配）：开启时必填并消费验证码，关闭时跳过
+    // 后台停止注册开关：开启后直接拒绝新用户注册
     const registrationSettings = await getStoredRegistrationSettings();
+    if (registrationSettings.registrationClosed) {
+      throw new HttpError(403, 'REGISTRATION_CLOSED', '当前未开放注册，请稍后再试');
+    }
+
+    // 注册邮箱验证码开关（后台可配）：开启时必填并消费验证码，关闭时跳过
     if (registrationSettings.emailCodeRequired && !body.code) {
       throw new HttpError(400, 'VALIDATION_ERROR', '请输入 6 位数字验证码');
     }

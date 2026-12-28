@@ -3,8 +3,8 @@ import { prisma } from '../prisma';
 
 export const REGISTRATION_SETTING_KEY = 'registration';
 
-// 无数据库配置时的默认值：需要邮箱验证码（与历史行为一致）
-const DEFAULT_SETTINGS: RegistrationSettings = { emailCodeRequired: true };
+// 无数据库配置时的默认值：需要邮箱验证码、开放注册（与历史行为一致）
+const DEFAULT_SETTINGS: RegistrationSettings = { emailCodeRequired: true, registrationClosed: false };
 
 function parseStoredSettings(value: string | null): RegistrationSettings {
   if (!value) {
@@ -12,9 +12,13 @@ function parseStoredSettings(value: string | null): RegistrationSettings {
   }
   try {
     const parsed = JSON.parse(value) as Partial<RegistrationSettings>;
-    return typeof parsed.emailCodeRequired === 'boolean'
-      ? { emailCodeRequired: parsed.emailCodeRequired }
-      : DEFAULT_SETTINGS;
+    return {
+      emailCodeRequired:
+        typeof parsed.emailCodeRequired === 'boolean' ? parsed.emailCodeRequired : DEFAULT_SETTINGS.emailCodeRequired,
+      // 历史数据没有该字段，默认开放注册
+      registrationClosed:
+        typeof parsed.registrationClosed === 'boolean' ? parsed.registrationClosed : false,
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }

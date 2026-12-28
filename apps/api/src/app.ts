@@ -11,6 +11,7 @@ import Fastify from 'fastify';
 import { env } from './env';
 import { registerErrorHandler } from './lib/errors';
 import { registerAuthPlugin } from './plugins/auth';
+import { registerMaintenanceGate } from './plugins/maintenance';
 import { adminContentRoutes } from './routes/admin/content';
 import { adminDashboardRoutes } from './routes/admin/dashboard';
 import { adminReviewRoutes } from './routes/admin/review';
@@ -114,6 +115,8 @@ export async function buildApp() {
 
   registerErrorHandler(app);
   registerAuthPlugin(app);
+  // 维护模式闸门：需在业务路由注册前挂载，onRequest 阶段拦截非管理员请求
+  registerMaintenanceGate(app);
 
   app.get('/api/health', async () => ({ ok: true }));
 
