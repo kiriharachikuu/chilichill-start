@@ -10,6 +10,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 import { env } from './env';
 import { registerErrorHandler } from './lib/errors';
+import { enforcePublicReadRateLimit } from './lib/rate-limit';
 import { registerAuthPlugin } from './plugins/auth';
 import { registerMaintenanceGate } from './plugins/maintenance';
 import { adminContentRoutes } from './routes/admin/content';
@@ -117,6 +118,10 @@ export async function buildApp() {
   registerAuthPlugin(app);
   // 维护模式闸门：需在业务路由注册前挂载，onRequest 阶段拦截非管理员请求
   registerMaintenanceGate(app);
+  // 公开读接口限流：preHandler 阶段按端点家族 + IP 计数，防爬虫批量拉取
+  app.addHook('preHandler', async (request) => {
+    enforcePublicReadRateLimit(request);
+  });
 
   app.get('/api/health', async () => ({ ok: true }));
 

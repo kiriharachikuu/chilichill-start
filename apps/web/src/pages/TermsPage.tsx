@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import SectionHeading from '../components/SectionHeading';
 
 // 协议版本号：内容有实质变更时更新此处，并同步更新「更新提示」与「生效日期」
-const AGREEMENT_VERSION = 'v2.0';
-const EFFECTIVE_DATE = '2026-11-23';
+const AGREEMENT_VERSION = 'v2.1';
+const EFFECTIVE_DATE = '2026-12-29';
 
 function Clause({ children }: { children: ReactNode }) {
   return <p className="text-sm leading-relaxed text-muted">{children}</p>;
@@ -119,6 +119,9 @@ export default function TermsPage() {
               您应提供真实、合法、有效的邮箱地址用于注册与验证，不得冒用他人邮箱或以虚假信息注册，否则因此产生的一切后果由您自行承担。
             </Em>
             密码重置通过邮箱验证码完成，本站不接触您邮箱账号的密码。
+            <Em>
+              您理解并同意：为防范恶意注册与滥用，本站有权视情况暂停或限制新用户注册（开放状态以站内注册入口实际提示为准），并有权对注册及登录环节采取验证、频率限制等安全措施。
+            </Em>
           </Clause>
           <Clause>
             2.2 <Em>
@@ -169,7 +172,12 @@ export default function TermsPage() {
             （7）<Em>未经他人同意，收集、存储、传播其他用户或粉丝群成员的个人信息（包括但不限于截图、转发聊天记录）；</Em>
           </Clause>
           <Clause>
-            （8）使用任何自动化程序、脚本批量抓取本站数据，或以技术手段干扰、破坏本站服务的正常运行（包括但不限于恶意注册、刷量、注入攻击、漏洞探测）。
+            （8）使用任何自动化程序、脚本批量抓取本站数据，或以技术手段干扰、破坏本站服务的正常运行（包括但不限于恶意注册、刷量、注入攻击、漏洞探测）；
+          </Clause>
+          <Clause>
+            （9）<Em>
+              将通过本站获取的群号、联系方式等信息用于批量群发、广告引流、骚扰添加或其他脱离本站信息导航用途的站外滥用行为。
+            </Em>
           </Clause>
           <Clause>
             3.3 <Em>
@@ -286,6 +294,10 @@ export default function TermsPage() {
             8.1 本站为非营利的粉丝项目，由个人利用业余时间维护。
             <Em>
               本站按照“现有技术和现状”向您提供服务，不承诺服务不间断或无错误。因系统维护、故障、网络原因导致服务中断或数据延迟的，我们将尽力恢复，但不承担由此产生的赔偿责任。
+            </Em>
+            <Em>
+              您理解并同意：为保障站点安全与服务稳定，本站可不时进入维护状态（期间除管理员外的访问者将看到维护提示页，暂无法获取站内数据），
+              并有权对访问频率异常的请求采取限流、临时拒绝等措施；上述措施属于合理的安全与运维安排，不构成服务中断违约。
             </Em>
           </Clause>
           <Clause>

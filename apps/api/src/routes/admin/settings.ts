@@ -17,6 +17,7 @@ import {
   type StorageSettings,
 } from '@spaceport/shared';
 import { HttpError } from '../../lib/errors';
+import { recordAudit } from '../../lib/audit';
 import {
   getStoredMailSettings,
   saveStoredMailSettings,
@@ -52,6 +53,23 @@ function maskSettings(stored: StoredStorageSettings): StorageSettings {
     cos: stored.cos ? { ...stored.cos, secretKey: STORAGE_SECRET_KEEP } : null,
     oss: stored.oss ? { ...stored.oss, accessKeySecret: STORAGE_SECRET_KEEP } : null,
   };
+}
+
+// 设置保存审计：记录操作者、目标设置项与变更内容（requireAdmin 后 request.user 一定存在）
+function auditSettingsChange(
+  request: { user?: { sub: string; nickname?: string } | null },
+  action: string,
+  key: string,
+  detail: unknown,
+): void {
+  void recordAudit({
+    actorId: request.user?.sub ?? 'unknown',
+    actorNickname: request.user?.nickname ?? '',
+    action,
+    targetType: 'SETTING',
+    targetId: key,
+    detail: detail as Record<string, unknown>,
+  });
 }
 
 export function adminSettingsRoutes(app: FastifyInstance) {
@@ -133,6 +151,7 @@ export function adminSettingsRoutes(app: FastifyInstance) {
     }
 
     const item = await saveStoredStorageSettings(next);
+    auditSettingsChange(request, 'SETTINGS_STORAGE_UPDATE', 'storage', { mode: next.mode });
     return { item };
   });
 
@@ -169,6 +188,12 @@ export function adminSettingsRoutes(app: FastifyInstance) {
       fromName: input.fromName,
       replyTo: input.replyTo,
     });
+    auditSettingsChange(request, 'SETTINGS_MAIL_UPDATE', 'mail', {
+      from: input.from,
+      fromName: input.fromName,
+      replyTo: input.replyTo,
+      apiKeyChanged: input.apiKey !== MAIL_SECRET_KEEP,
+    });
     return { item };
   });
 
@@ -182,6 +207,7 @@ export function adminSettingsRoutes(app: FastifyInstance) {
   app.put('/api/admin/settings/registration', { preHandler: [app.requireAdmin] }, async (request) => {
     const input = registrationSettingsSchema.parse(request.body ?? {});
     const item: RegistrationSettings = await saveStoredRegistrationSettings(input);
+    auditSettingsChange(request, 'SETTINGS_REGISTRATION_UPDATE', 'registration', input);
     return { item };
   });
 
@@ -195,6 +221,7 @@ export function adminSettingsRoutes(app: FastifyInstance) {
   app.put('/api/admin/settings/maintenance', { preHandler: [app.requireAdmin] }, async (request) => {
     const input = maintenanceSettingsSchema.parse(request.body ?? {});
     const item: MaintenanceSettings = await saveStoredMaintenanceSettings(input);
+    auditSettingsChange(request, 'SETTINGS_MAINTENANCE_UPDATE', 'maintenance', input);
     return { item };
   });
 
@@ -208,6 +235,7 @@ export function adminSettingsRoutes(app: FastifyInstance) {
   app.put('/api/admin/settings/notification', { preHandler: [app.requireAdmin] }, async (request) => {
     const input = notificationSettingsSchema.parse(request.body ?? {});
     const item: NotificationSettings = await saveStoredNotificationSettings(input);
+    auditSettingsChange(request, 'SETTINGS_NOTIFICATION_UPDATE', 'notification', input);
     return { item };
   });
 
@@ -221,6 +249,7 @@ export function adminSettingsRoutes(app: FastifyInstance) {
   app.put('/api/admin/settings/site', { preHandler: [app.requireAdmin] }, async (request) => {
     const input = siteSettingsSchema.parse(request.body ?? {});
     const item: SiteSettings = await saveStoredSiteSettings(input);
+    auditSettingsChange(request, 'SETTINGS_SITE_UPDATE', 'site', input);
     return { item };
   });
 
@@ -233,6 +262,7 @@ export function adminSettingsRoutes(app: FastifyInstance) {
   app.put('/api/admin/settings/hero', { preHandler: [app.requireAdmin] }, async (request) => {
     const input = homeHeroSettingsSchema.parse(request.body ?? {});
     const item: HomeHeroSettings = await saveStoredHomeHero(input);
+    auditSettingsChange(request, 'SETTINGS_HERO_UPDATE', 'hero', input);
     return { item };
   });
 }

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { env } from '../env';
 import { HttpError, isUniqueViolation } from '../lib/errors';
 import { enforceRateLimit, withQueue } from '../lib/rate-limit';
+import { assertNotLoginLocked, clearLoginFailures, recordLoginFailure } from '../lib/login-lock';
 import { prisma } from '../prisma';
 import { grantRegisterBadges } from '../services/badges';
 import { consumeRegistrationCode, sendRegistrationCode } from '../services/email-verification';
@@ -35,7 +36,7 @@ const registerSchema = emailSchema.extend({
 });
 
 // 隐私政策当前版本：内容有实质变更时更新（对应前端 /privacy 页 POLICY_VERSION）
-export const POLICY_VERSION = 'v3.0';
+export const POLICY_VERSION = 'v3.1';
 
 const loginSchema = z.object({
   email: z.string().trim().email('邮箱格式不正确'),
@@ -112,6 +113,7 @@ export async function createUserWithUid(data: {
   policyConsentAt: Date;
   policyConsentVersion: string;
   role?: string;
+  registerIp?: string;
 }): Promise<UserRow> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const rows = await prisma.user.findMany({ where: { uid: { not: null } }, select: { uid: true } });
@@ -229,6 +231,7 @@ export function authRoutes(app: FastifyInstance) {
           passwordHash,
           policyConsentAt: new Date(),
           policyConsentVersion: POLICY_VERSION,
+          registerIp: request.ip || undefined,
         });
       },
     );
@@ -260,15 +263,23 @@ export function authRoutes(app: FastifyInstance) {
       message: '该账号登录尝试过于频繁，请 15 分钟后再试',
     });
 
+    // 同账号连续失败锁定：与限流互补，挡换 IP 慢速撞库（锁定时不泄露账号是否存在）
+    assertNotLoginLocked(email);
+
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
+      recordLoginFailure(email);
       throw new HttpError(401, 'INVALID_CREDENTIALS', '邮箱或密码不正确');
     }
 
     const matched = await bcrypt.compare(body.password, user.passwordHash);
     if (!matched) {
+      recordLoginFailure(email);
       throw new HttpError(401, 'INVALID_CREDENTIALS', '邮箱或密码不正确');
     }
+
+    // 密码正确即清零失败计数（封号用户另行拦截）
+    clearLoginFailures(email);
 
     // 封号用户禁止登录（放在密码验证通过之后提示，避免向未授权者泄露封号状态）
     if (user.bannedAt) {
@@ -277,6 +288,17 @@ export function authRoutes(app: FastifyInstance) {
 
     // 勾选「60 天内免登录」→ 持久 Cookie；未勾选 → 会话 Cookie，关闭浏览器后自动登出
     issueToken(app, reply, user, body.remember ? REMEMBER_MAX_AGE : null);
+
+    // 登录 IP 留痕：滥用溯源（如撞库/群发采集账号定位）；失败不阻断登录
+    try {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { lastLoginIp: request.ip || null, lastLoginAt: new Date() },
+      });
+    } catch (error) {
+      request.log.error({ err: error, userId: user.id }, '[安全] 登录 IP 留痕写入失败');
+    }
+
     const activeMute = await getActiveMute(user.id);
     return { user: toPublicUser(user, activeMute?.endsAt ? activeMute.endsAt.toISOString() : null) };
   });

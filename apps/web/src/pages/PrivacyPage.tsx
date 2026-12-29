@@ -3,9 +3,9 @@ import { Link } from 'react-router-dom';
 import SectionHeading from '../components/SectionHeading';
 
 // 政策版本号：内容有实质变更时更新此处，并同步更新「更新提示」与「生效日期」
-const POLICY_VERSION = 'v3.0';
-const UPDATED_DATE = '2026-11-23';
-const EFFECTIVE_DATE = '2026-11-23';
+const POLICY_VERSION = 'v3.1';
+const UPDATED_DATE = '2026-12-29';
+const EFFECTIVE_DATE = '2026-12-29';
 
 function Clause({ children }: { children: ReactNode }) {
   return <p className="text-sm leading-relaxed text-muted">{children}</p>;
@@ -48,8 +48,9 @@ export default function PrivacyPage() {
         <section className="border border-amber/40 bg-amber-50 px-5 py-4">
           <h2 className="text-sm font-black text-ink">更新提示</h2>
           <p className="mt-2 text-sm leading-relaxed text-muted">
-            本站已上线「开放平台」授权登录服务：您可以使用空间站通行证登录经站长审核的第三方接入网站。为此，我们更新了个人信息共享规则（详见第
-            1.4 条与第 2.1 条）并新增了相应的授权数据处理说明。若您有任何问题或建议，请通过本政策第
+            为防范数据批量抓取与账号滥用（例如利用站内信息进行批量群发骚扰），我们升级了账号安全机制：
+            在您注册与登录时，我们会将<Em>您的 IP 地址与操作时间同您的账号关联存储</Em>，仅用于滥用溯源与账号安全（详见第
+            1.5 条）；同时上线了接口访问频率限制与登录失败锁定等措施（详见第 4.1 条）。若您有任何问题或建议，请通过本政策第
             8 条所述方式联系我们。
           </p>
         </section>
@@ -78,6 +79,11 @@ export default function PrivacyPage() {
             </Clause>
             <Clause>
               <Em>• 我们不会将您的个人信息用于商业营销，不会向广告机构提供或出售您的个人信息。</Em>
+            </Clause>
+            <Clause>
+              <Em>
+                • 为保障站点安全，我们会在您注册与登录时记录并存储您的 IP 地址与操作时间，仅用于滥用溯源与账号安全，不用于行为画像或营销。
+              </Em>
             </Clause>
             <Clause>
               <Em>• 您主动投稿并经审核通过的内容将在站内公开展示，公开展示后的信息任何访问者均可见。</Em>
@@ -133,8 +139,11 @@ export default function PrivacyPage() {
             10 分钟内一次性有效，访问令牌有效期为 7 天。
           </Clause>
           <Clause>
-            <Em>1.5 访问日志：</Em>
-            为保障服务安全、排查故障与防范滥用，服务器会记录基础访问日志，包括<Em>请求时间、IP 地址、User-Agent</Em>。该等日志仅用于安全与运维目的，<Em>不作用户行为画像、个性化推荐或广告用途。</Em>
+            <Em>1.5 访问日志与安全留痕：</Em>
+            为保障服务安全、排查故障与防范滥用，服务器会记录基础访问日志，包括<Em>请求时间、IP 地址、User-Agent</Em>
+            。此外，在您注册账号或登录时，我们会将您当时的 <Em>IP 地址与操作时间同您的账号关联存储</Em>
+            （分别形成注册 IP 与最近登录 IP 记录）。该等信息仅用于滥用溯源、防盗号与账号安全处置（例如发现某账号存在批量抓取、
+            恶意注册等滥用行为时进行定位与处理），<Em>不作用户行为画像、个性化推荐或广告用途</Em>，并与您的账号一同存储、随账号注销一并删除或匿名化处理。
           </Clause>
           <Clause>
             <Em>1.6 站内通知：</Em>
@@ -205,7 +214,10 @@ export default function PrivacyPage() {
         <Chapter id="security" title="4. 信息安全">
           <Clause>
             <Em>4.1 安全措施：</Em>
-            我们采用多项技术与管理措施保护您的个人信息，包括：登录凭证仅存于 HttpOnly Cookie、不上传服务器端明文口令、图片经对象存储服务隔离存放、访问日志最小化收集、投稿内容须经人工审核后方可公开等。
+            我们采用多项技术与管理措施保护您的个人信息与账号安全，包括：登录凭证仅存于 HttpOnly Cookie、不上传服务器端明文口令、
+            图片经对象存储服务隔离存放、访问日志最小化收集、投稿内容须经人工审核后方可公开、注册与登录 IP 留痕用于滥用溯源、
+            对公开接口实施访问频率限制、对连续登录失败的账号实施临时锁定等。上述措施可能在站点遭受滥用或攻击期间对部分请求进行限制，
+            我们会将其保持在合理限度内。
           </Clause>
           <Clause>
             <Em>4.2 安全事件处置：</Em>

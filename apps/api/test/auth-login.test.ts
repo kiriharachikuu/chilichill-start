@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app';
 import { resetRateLimits } from '../src/lib/rate-limit';
+import { resetLoginLocksForTest } from '../src/lib/login-lock';
 import { prisma } from '../src/prisma';
 
 // 登录 / 会话回归测试：
@@ -10,7 +11,8 @@ import { prisma } from '../src/prisma';
 // - me 回显、logout 清除 cookie
 // - IP 维度登录限流（固定窗口 10 次/分钟）
 // 注意：登录端点按 IP 计数（含失败），inject 的 IP 恒为 127.0.0.1，
-// 限流用例使用 resetRateLimits() 重置后放在最后执行。
+// 限流用例使用 resetRateLimits() 重置后放在最后执行；
+// 同账号连续失败锁定（5 次锁 15 分钟）在 IP 限流用例内逐次重置以隔离影响。
 
 const TEST_EMAIL = 'login-test@test.dev';
 const TEST_PASSWORD = 'correct-password-123';
@@ -148,13 +150,16 @@ describe('登录 IP 限流', () => {
   it('1 分钟内超过 10 次登录返回 429 LOGIN_IP_LIMIT', async () => {
     resetRateLimits();
 
-    // 前 10 次（无论成败）均计入计数窗口
+    // 前 10 次（无论成败）均计入 IP 计数窗口；
+    // 每次迭代重置账号失败锁定，隔离同账号 5 次锁定机制的干扰
     for (let i = 0; i < 10; i += 1) {
+      resetLoginLocksForTest();
       const res = await login(TEST_EMAIL, 'wrong-password!');
       expect(res.statusCode).toBe(401);
     }
 
     // 第 11 次被固定窗口限流拦截
+    resetLoginLocksForTest();
     const blocked = await login(TEST_EMAIL, TEST_PASSWORD);
     expect(blocked.statusCode).toBe(429);
     expect(blocked.json()).toMatchObject({ error: { code: 'LOGIN_IP_LIMIT' } });

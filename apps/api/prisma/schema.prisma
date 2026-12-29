@@ -27,6 +27,10 @@ model User {
   city         String?
   passwordHash String
   role         String       @default("USER")
+  // 注册/登录 IP 留痕：滥用溯源用（如群发采集器账号定位），注册时写 registerIp，登录会话时刷新 lastLogin*
+  registerIp   String?
+  lastLoginIp  String?
+  lastLoginAt  DateTime?
   // 举报处罚状态（举报核实后自动维护）：有效警告次数 / 有效禁言次数 / 永久封号时间（撤销时回退重算）
   warningCount Int          @default(0)
   muteCount    Int          @default(0)
@@ -48,7 +52,6 @@ model User {
   galleryComments GalleryComment[] @relation("GalleryComments")
   commentReports  CommentReport[]  @relation("CommentReporter")
   reportsHandled  CommentReport[]  @relation("ReportHandler")
-  auditLogs       AdminAuditLog[]  @relation("AuditActor")
   settingsUpdated SystemSetting[]  @relation("SettingUpdater")
   penalties       Penalty[]        @relation("PenaltyUser")
   penaltiesRevoked Penalty[]       @relation("PenaltyRevoker")
@@ -331,9 +334,10 @@ model CommentReport {
 }
 
 // 后台敏感操作日志（如站长调整用户组），仅供审计查询。
+// 纯追加历史记录：不与 User 建外键关系（actorId 仅保留文本值），
+// 避免用户删除被审计外键阻塞、或审计记录随用户级联丢失。
 model AdminAuditLog {
   id            String   @id @default(cuid())
-  actor         User     @relation("AuditActor", fields: [actorId], references: [id])
   actorId       String
   actorNickname String
   action        String
