@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { BadgeWallItem } from '@spaceport/shared';
 import { formatDateTime } from '../lib/format';

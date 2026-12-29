@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import '@testing-library/jest-dom/vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router-dom';
 import ProtectedAdminRoute from './ProtectedAdminRoute';
