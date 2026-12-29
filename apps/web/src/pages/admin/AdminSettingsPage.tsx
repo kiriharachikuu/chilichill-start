@@ -44,6 +44,7 @@ import { Field, Input, Textarea } from '../../components/Field';
 import ImageUploader from '../../components/ImageUploader';
 import SectionHeading from '../../components/SectionHeading';
 import { useToast } from '../../components/Toast';
+import { TurnstileSettings } from './TurnstileSettings';
 
 const MODE_META: Record<StorageMode, { icon: typeof HardDrive; hint: string }> = {
   local: { icon: HardDrive, hint: '图片保存在服务器本地磁盘，适合小型部署，无需额外配置' },
@@ -376,6 +377,7 @@ export default function AdminSettingsPage() {
       {/* 注册与邮件设置卡片独立加载，与上方存储设置互不影响 */}
       <HeroSettingsCard />
       <SiteSettingsCard />
+      <TurnstileSettings />
       <RegistrationSettingsCard />
       <MaintenanceSettingsCard />
       <MailSettingsCard />

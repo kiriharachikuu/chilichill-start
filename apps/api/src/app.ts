@@ -20,6 +20,7 @@ import { adminReviewRoutes } from './routes/admin/review';
 import { adminRulesRoutes } from './routes/admin/rules';
 import { adminTagsRoutes } from './routes/admin/tags';
 import { adminUsersRoutes } from './routes/admin/users';
+import { registerTurnstile } from './lib/turnstile';
 import { adminCommentReportRoutes } from './routes/admin/comment-reports';
 import { adminPenaltyRoutes } from './routes/admin/penalties';
 import { adminOAuthAppsRoutes } from './routes/admin/oauth-apps';
@@ -126,6 +127,7 @@ export async function buildApp() {
     enforcePublicReadRateLimit(request);
   });
 
+  registerTurnstile(app);
   app.get('/api/health', async () => ({ ok: true }));
 
   authRoutes(app);

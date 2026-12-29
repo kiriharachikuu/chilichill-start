@@ -128,6 +128,16 @@ async function requestOnce<T>(options: RequestOptions): Promise<T> {
     signal?.removeEventListener('abort', onOuterAbort);
   }
 
+  if (response.status === 428 && init.method === 'POST' && !new Headers(init.headers).has('x-turnstile-token')) {
+    const {sitekey,action} = await response.json();
+    const { challenge } = await import('./turnstile');
+    const token = await challenge(sitekey,action,signal).catch(() => {
+      throw new ApiError(428,'人机验证已取消或加载失败，请重新提交','TURNSTILE');
+    });
+    const headers = new Headers(init.headers);
+    headers.set('x-turnstile-token',token);
+    return requestOnce<T>({...options,init:{...init,headers}});
+  }
   if (!response.ok) {
     let message = response.statusText || '请求失败，请稍后再试';
     let code: string | undefined;

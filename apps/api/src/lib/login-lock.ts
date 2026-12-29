@@ -18,6 +18,11 @@ interface LoginFailureState {
 
 const states = new Map<string, LoginFailureState>();
 
+export function needsLoginChallenge(email: string) {
+  const state = states.get(email.trim().toLowerCase());
+  return !!state && state.count >= 3 && Date.now() - state.firstAt < 900000;
+}
+
 /** 锁定期间直接拒绝（放在密码校验之前，不泄露账号是否存在）。 */
 export function assertNotLoginLocked(email: string): void {
   const state = states.get(email.toLowerCase());
