@@ -9,7 +9,7 @@ const application = z.object({name:text(50),field:text(40),intro:text(500),work:
 const decision = z.object({uid:z.coerce.number().int().positive(),action:z.enum(['grant','approve','reject','revoke']),version:text(80).optional(),value:text(200)});
 const states = {grant:'已认证',approve:'已认证',reject:'已驳回',revoke:'已撤销'};
 
-export function registerCreators(app:FastifyInstance){
+export function creatorRoutes(app:FastifyInstance){
   const me={preHandler:[app.authenticate]};
   const admin={preHandler:[app.requireAdmin]};
   app.get('/api/creator',me,async(req,reply)=>{

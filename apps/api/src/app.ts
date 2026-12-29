@@ -30,6 +30,7 @@ import { adminQQBotRoutes } from './routes/admin/qq-bot';
 import { adminActivitiesRoutes } from './routes/admin/activities';
 import { adminGalleryRoutes } from './routes/admin/gallery';
 import { authRoutes } from './routes/auth';
+import { creatorRoutes } from './routes/creator';
 import { badgeRoutes } from './routes/badges';
 import { publicActivitiesRoutes } from './routes/activities';
 import { publicGalleryRoutes } from './routes/gallery';
@@ -144,6 +145,7 @@ export async function buildApp() {
   metaRoutes(app);
   seoRoutes(app);
   submissionsRoutes(app);
+  creatorRoutes(app);
   oauthRoutes(app);
   openBadgeRoutes(app);
   openDataRoutes(app);
@@ -182,6 +184,5 @@ export async function buildApp() {
     stopQQBotWS();
   });
 
-  (await import('./routes/creator')).registerCreators(app);
   return app;
 }
