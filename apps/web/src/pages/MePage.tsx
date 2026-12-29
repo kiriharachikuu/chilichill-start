@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import {
   Award,
+  BadgeCheck,
   Bookmark,
   Clock3,
   ExternalLink,
@@ -975,7 +976,10 @@ function FollowingModule() {
             <Link to={spaceHref(item.uid)} className="flex min-w-0 flex-1 items-center gap-3">
               <UserAvatar nickname={item.nickname} avatarUrl={item.avatarUrl} size="h-11 w-11" />
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-ink">{item.nickname}<CreatorMark uid={item.uid}/></p>
+                <p className="truncate text-sm font-medium text-ink">
+                  {item.nickname}
+                  <CreatorMark compact uid={item.uid} />
+                </p>
                 {item.bio ? (
                   <p className="mt-0.5 line-clamp-1 text-xs text-muted">{item.bio}</p>
                 ) : null}
@@ -1227,7 +1231,12 @@ export default function MePage() {
       <div className="lg:grid lg:grid-cols-[13rem_1fr] lg:items-start lg:gap-6">
         {/* 菜单固定不随页面滚动：移动端吸附在顶栏（h-14）下方，桌面端吸附在视口顶部 */}
         <aside className="sticky top-14 z-20 mb-4 min-w-0 bg-space-50 py-2 lg:top-0 lg:z-auto lg:mb-0 lg:bg-transparent lg:py-4 lg:self-start">
-          <Link className="block rounded-xl px-4 py-3 font-semibold text-ink hover:underline" to="/me/creator">创作者认证</Link>
+          <Link
+            className="mb-1.5 flex items-center gap-2.5 rounded-xl border border-amber/35 bg-amber/10 px-3.5 py-2.5 text-sm font-medium text-amber transition hover:border-amber/60"
+            to="/me/creator"
+          >
+            <BadgeCheck className="h-4 w-4 shrink-0" /> 创作者认证
+          </Link>
           <nav
             aria-label="个人中心模块"
             className="custom-scrollbar flex gap-1.5 overflow-x-auto rounded-2xl border border-white/8 bg-white/[0.03] p-1.5 lg:max-h-[calc(100vh-2rem)] lg:flex-col lg:overflow-y-auto"

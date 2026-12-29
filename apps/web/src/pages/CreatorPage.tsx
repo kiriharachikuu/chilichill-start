@@ -1,49 +1,575 @@
-import {useEffect,useState} from 'react';
-import {Link} from 'react-router-dom';
-import {api} from '../lib/api';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  ArrowLeft,
+  BadgeCheck,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  ShieldOff,
+  UserRoundCheck,
+} from 'lucide-react';
+import { ApiError, api } from '../lib/api';
+import { buttonClass } from '../components/Button';
+import Card from '../components/Card';
+import { Field, Input, Textarea } from '../components/Field';
+import Badge, { type BadgeTone } from '../components/Badge';
+import EmptyState from '../components/EmptyState';
+import SectionHeading from '../components/SectionHeading';
+import { useToast } from '../components/Toast';
 
-type Entry={status:string;title:string;reason:string;version:string;materials:string;user:{uid:number;nickname:string}};
-const fields=[['name','创作者名称',50],['field','创作领域',40],['intro','个人介绍',500],['work','代表作品链接（https://）',500],['proof','归属证明（账号验证说明或脱敏截图链接）',1000]] as const;
-const input='mt-1 block w-full rounded-xl border border-current/20 bg-transparent p-3';
-const button='rounded-full bg-amber px-5 py-2 font-semibold text-black disabled:opacity-50';
-export default function CreatorPage({admin=false}:{admin?:boolean}){
- const [page,go]=useState(1),[revision,reload]=useState(0),[busy,lock]=useState(false),[message,notify]=useState('');
- const [rows,set]=useState<Entry[]|null>(null);
- const path=admin?'/api/admin/creators':'/api/creator';
- useEffect(()=>{
-  let live=true;set(null);
-  const load=admin?api.get<Entry[]>(path,{page}):api.get<{record:Entry|null}>(path).then(({record})=>record?[record]:[]);
-  load.then(data=>{if(live)set(data)}).catch(()=>{if(live)notify('无法加载，请检查登录状态和权限。')});
-  return ()=>{live=false};
- },[admin,page,path,revision]);
- async function save(body:object){
-  lock(true);notify('');
-  try{await api.post(path,body);notify('操作成功');reload(n=>n+1)}catch(e){notify(e instanceof Error?e.message:'提交失败，请重试')}finally{lock(false)}
- }
- function decision(action:'approve'|'grant'|'reject'|'revoke',row?:Entry){
-  const positive=action==='approve'||action==='grant';
-  return <form className="flex flex-wrap items-end gap-3" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void save({action,uid:row?.user.uid??Number(f.get('uid')),version:row?.version,value:f.get('value')})}}>
-   {!row&&<label>用户 UID<input className={input} name="uid" required pattern="[0-9]+" inputMode="numeric"/></label>}
-   <label className="grow">{positive?'公开认证头衔':'原因（将通知本人）'}<input className={input} required name="value" maxLength={positive?40:200}/></label>
-   <button disabled={busy} className={button}>{({approve:'通过认证',grant:'直接授予',reject:'驳回申请',revoke:'撤销认证'})[action]}</button>
-  </form>
- }
- const mine=rows?.[0];
- return <section className="mx-auto max-w-3xl space-y-6 p-4 text-ink sm:p-8">
- {!admin&&<Link to="/me">返回个人中心</Link>}
- <h1 className="text-2xl font-bold">创作者认证</h1>
- <p role="status">{message||(!rows?'加载中…':'')}</p>
- {!rows&&message&&<button onClick={()=>reload(n=>n+1)}>重新加载</button>}
- {rows&&admin&&<>{decision('grant')}<h2 className="font-bold">待审核与已认证用户</h2>
- {!rows.length&&<p>本页暂无记录</p>}
- {rows.map(row=><article key={row.version} className="space-y-4 break-all rounded-2xl border border-current/20 p-5">
- <h3 className="font-bold">{row.user.nickname} · UID {row.user.uid} · {row.status} {row.title}</h3>
- {row.status==='待审核'?<>{fields.map(([key,label])=><p key={key}>{label}：{JSON.parse(row.materials)[key]}</p>)}{decision('approve',row)}{decision('reject',row)}</>:decision('revoke',row)}
- </article>)}<div className="flex justify-between"><button disabled={page===1} onClick={()=>go(page-1)}>上一页</button>第 {page} 页<button disabled={rows.length<20} onClick={()=>go(page+1)}>下一页</button></div></>}
- {rows&&!admin&&<>{mine&&<p className="break-all font-semibold">{mine.status} {mine.title||mine.reason}</p>}
- {(!mine||['已撤销','已驳回'].includes(mine.status))&&<form className="space-y-5" onSubmit={e=>{e.preventDefault();void save(Object.fromEntries(new FormData(e.currentTarget)))}}>
- <p>通过后，昵称旁将显示金色认证标识。申请材料仅本人和管理员可见，请勿提交身份证、密码等敏感信息。</p>
- {fields.map(([key,label,max])=><label key={key} className="block">{label}<textarea className={input} rows={max>500||key==='intro'?4:1} required name={key} maxLength={max} defaultValue={mine?.materials?JSON.parse(mine.materials)[key]:''}/></label>)}
- <button className={button} disabled={busy}>{mine?'重新申请':'提交申请'}</button></form>}</>}
- </section>
+// ─── 数据结构 ───────────────────────────────────────────────────────────────
+
+interface CreatorApplication {
+  name: string;
+  field: string;
+  intro: string;
+  work: string;
+  proof: string;
+}
+
+interface CreatorRecord {
+  status: string; // 待审核 / 已认证 / 已驳回 / 已撤销
+  title: string;
+  reason: string;
+  version: string;
+  materials: string; // JSON.stringify(CreatorApplication)
+  user?: { uid: number; nickname: string };
+}
+
+type MaterialKey = keyof CreatorApplication;
+
+const MATERIAL_FIELDS: {
+  key: MaterialKey;
+  label: string;
+  maxLength: number;
+  rows: number;
+  hint?: string;
+  placeholder?: string;
+}[] = [
+  {
+    key: 'name',
+    label: '创作者名称',
+    maxLength: 50,
+    rows: 1,
+    placeholder: '常用的创作署名或昵称',
+  },
+  {
+    key: 'field',
+    label: '创作领域',
+    maxLength: 40,
+    rows: 1,
+    placeholder: '如：插画、音乐、视频剪辑',
+  },
+  {
+    key: 'intro',
+    label: '个人介绍',
+    maxLength: 500,
+    rows: 4,
+    hint: '介绍你的创作经历与代表作品方向',
+  },
+  {
+    key: 'work',
+    label: '代表作品链接',
+    maxLength: 500,
+    rows: 1,
+    hint: '请填写 https:// 开头的作品页面地址',
+    placeholder: 'https://',
+  },
+  {
+    key: 'proof',
+    label: '归属证明',
+    maxLength: 1000,
+    rows: 4,
+    hint: '说明账号归属关系即可（如平台昵称与 UID）；请勿提交密码、证件号码等敏感信息',
+  },
+];
+
+const STATUS_META: Record<string, { tone: BadgeTone; hint: string }> = {
+  待审核: { tone: 'amber', hint: '管理员会尽快处理，审核结果将通过站内通知发送。' },
+  已认证: { tone: 'mint', hint: '昵称旁已展示认证标识，感谢你对社区创作的贡献。' },
+  已驳回: { tone: 'coral', hint: '可根据驳回原因补充材料后重新提交。' },
+  已撤销: { tone: 'neutral', hint: '认证已被管理员撤销，如需恢复请重新提交申请。' },
+};
+
+const PAGE_SIZE = 20;
+
+function parseMaterials(raw: string | undefined): Partial<CreatorApplication> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as Partial<CreatorApplication>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+// ─── 用户端 ─────────────────────────────────────────────────────────────────
+
+function StatusCard({ record }: { record: CreatorRecord }) {
+  const meta = STATUS_META[record.status] ?? { tone: 'neutral' as BadgeTone, hint: '' };
+  const materials = parseMaterials(record.materials);
+  return (
+    <Card className="space-y-4" hover={false}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-2 text-sm font-extrabold text-ink">
+          <BadgeCheck className="h-4 w-4 text-amber" /> 认证状态
+        </p>
+        <Badge tone={meta.tone}>{record.status}</Badge>
+      </div>
+      {record.status === '已认证' && record.title ? (
+        <p className="text-sm text-ink">
+          认证头衔：<span className="font-bold">{record.title}</span>
+        </p>
+      ) : null}
+      {(record.status === '已驳回' || record.status === '已撤销') && record.reason ? (
+        <Field label={record.status === '已驳回' ? '驳回原因' : '撤销原因'}>
+          <p className="rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-2.5 text-sm leading-relaxed text-ink">
+            {record.reason}
+          </p>
+        </Field>
+      ) : null}
+      {materials.work ? (
+        <p className="text-xs text-muted">
+          代表作品：
+          <a
+            href={materials.work}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 font-bold text-amber hover:underline"
+          >
+            {materials.work} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+          </a>
+        </p>
+      ) : null}
+      {meta.hint ? <p className="text-xs leading-relaxed text-muted">{meta.hint}</p> : null}
+    </Card>
+  );
+}
+
+function ApplicationForm({
+  record,
+  onSubmitted,
+}: {
+  record: CreatorRecord | null;
+  onSubmitted: () => void;
+}) {
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const materials = parseMaterials(record?.materials);
+  const isReapply = !!record;
+
+  const submit = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (saving) return;
+      const data = new FormData(event.currentTarget);
+      const payload = Object.fromEntries(MATERIAL_FIELDS.map((f) => [f.key, String(data.get(f.key) ?? '').trim()]));
+      setSaving(true);
+      try {
+        await api.post('/api/creator', payload);
+        toast.success('认证申请已提交，请等待审核');
+        onSubmitted();
+      } catch (error) {
+        toast.error(error instanceof ApiError ? error.message : '提交失败，请稍后再试');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [saving, toast, onSubmitted],
+  );
+
+  return (
+    <Card hover={false}>
+      <form className="space-y-5" onSubmit={(event) => void submit(event)}>
+        <p className="flex items-center gap-2 text-sm font-extrabold text-ink">
+          <BadgeCheck className="h-4 w-4 text-amber" />
+          {isReapply ? '重新提交认证申请' : '提交认证申请'}
+        </p>
+        {isReapply ? (
+          <p className="text-xs leading-relaxed text-muted">上次填写的材料已自动回填，可直接修改后重新提交。</p>
+        ) : null}
+        {MATERIAL_FIELDS.map((f) => (
+          <Field key={f.key} label={f.label} hint={f.hint}>
+            {f.rows > 1 ? (
+              <Textarea
+                name={f.key}
+                rows={f.rows}
+                maxLength={f.maxLength}
+                placeholder={f.placeholder}
+                defaultValue={materials[f.key] ?? ''}
+                required
+              />
+            ) : (
+              <Input
+                name={f.key}
+                type={f.key === 'work' ? 'url' : 'text'}
+                maxLength={f.maxLength}
+                placeholder={f.placeholder}
+                defaultValue={materials[f.key] ?? ''}
+                required
+              />
+            )}
+          </Field>
+        ))}
+        <p className="text-xs leading-relaxed text-muted">
+          通过后，昵称旁会展示认证标识与认证头衔。申请材料仅本人与管理员可见。
+        </p>
+        <div className="flex justify-end border-t border-white/10 pt-4">
+          <button
+            type="submit"
+            disabled={saving}
+            className={buttonClass({ size: 'sm' })}
+          >
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BadgeCheck className="h-3.5 w-3.5" />}
+            {saving ? '提交中…' : '提交申请'}
+          </button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+// ─── 管理端 ─────────────────────────────────────────────────────────────────
+
+type DecideAction = 'approve' | 'reject' | 'revoke';
+
+function AdminCreatorCard({
+  record,
+  busy,
+  onDecide,
+}: {
+  record: CreatorRecord;
+  busy: boolean;
+  onDecide: (action: DecideAction, value: string) => void;
+}) {
+  const [value, setValue] = useState('');
+  const pending = record.status === '待审核';
+  const materials = parseMaterials(record.materials);
+  const meta = STATUS_META[record.status];
+  const canSubmit = value.trim().length > 0 && !busy;
+
+  return (
+    <Card className="space-y-4" hover={false}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-extrabold text-ink">
+          {record.user?.nickname ?? '未知用户'} · UID {record.user?.uid ?? '-'}
+        </p>
+        <Badge tone={meta?.tone ?? 'neutral'}>
+          {record.status}
+          {record.title ? ` · ${record.title}` : ''}
+        </Badge>
+      </div>
+      {pending ? (
+        <dl className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.04] p-4 text-xs leading-relaxed">
+          <div>
+            <dt className="font-bold text-muted">创作者名称</dt>
+            <dd className="mt-0.5 text-ink">{materials.name || '-'}</dd>
+          </div>
+          <div>
+            <dt className="font-bold text-muted">创作领域</dt>
+            <dd className="mt-0.5 text-ink">{materials.field || '-'}</dd>
+          </div>
+          <div>
+            <dt className="font-bold text-muted">个人介绍</dt>
+            <dd className="mt-0.5 whitespace-pre-line text-ink">{materials.intro || '-'}</dd>
+          </div>
+          <div>
+            <dt className="font-bold text-muted">代表作品链接</dt>
+            <dd className="mt-0.5">
+              {materials.work ? (
+                <a
+                  href={materials.work}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 break-all font-bold text-amber hover:underline"
+                >
+                  {materials.work} <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                </a>
+              ) : (
+                '-'
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-bold text-muted">归属证明</dt>
+            <dd className="mt-0.5 whitespace-pre-line text-ink">{materials.proof || '-'}</dd>
+          </div>
+        </dl>
+      ) : null}
+      <div className="flex flex-wrap items-end gap-3 border-t border-white/10 pt-4">
+        <Field
+          label={pending ? '认证头衔' : record.status === '已认证' ? '撤销原因' : '操作原因'}
+          hint={pending ? '将展示在认证标识中，如：插画师、音乐制作人' : '原因将通过站内通知告知本人'}
+          className="min-w-0 flex-1 basis-64"
+        >
+          <Input
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+            maxLength={pending ? 40 : 200}
+            placeholder={pending ? '如：插画师' : '如：长期未活跃，暂停认证'}
+          />
+        </Field>
+        {pending ? (
+          <>
+            <button
+              type="button"
+              disabled={!canSubmit}
+              className={buttonClass({ size: 'sm' })}
+              onClick={() => onDecide('approve', value.trim())}
+            >
+              <BadgeCheck className="h-3.5 w-3.5" /> 通过认证
+            </button>
+            <button
+              type="button"
+              disabled={!canSubmit}
+              className={buttonClass({ variant: 'danger', size: 'sm' })}
+              onClick={() => onDecide('reject', value.trim())}
+            >
+              <ShieldOff className="h-3.5 w-3.5" /> 驳回申请
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={!canSubmit}
+            className={buttonClass({ variant: 'danger', size: 'sm' })}
+            onClick={() => onDecide('revoke', value.trim())}
+          >
+            <ShieldOff className="h-3.5 w-3.5" /> 撤销认证
+          </button>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function GrantCard({ busy, onGrant }: { busy: boolean; onGrant: (uid: number, title: string) => void }) {
+  const [uid, setUid] = useState('');
+  const [title, setTitle] = useState('');
+  const parsedUid = Number(uid);
+  const canSubmit = Number.isInteger(parsedUid) && parsedUid > 0 && title.trim().length > 0 && !busy;
+
+  return (
+    <Card hover={false}>
+      <form
+        className="space-y-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canSubmit) onGrant(parsedUid, title.trim());
+        }}
+      >
+        <p className="flex items-center gap-2 text-sm font-extrabold text-ink">
+          <UserRoundCheck className="h-4 w-4 text-amber" /> 直接授予认证
+        </p>
+        <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
+          <Field label="用户 UID" hint="个人空间地址中的数字">
+            <Input
+              value={uid}
+              onChange={(event) => setUid(event.target.value.replace(/\D/g, ''))}
+              inputMode="numeric"
+              placeholder="100001"
+            />
+          </Field>
+          <Field label="认证头衔" hint="将展示在认证标识中，如：插画师、音乐制作人">
+            <Input
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={40}
+              placeholder="如：插画师"
+            />
+          </Field>
+        </div>
+        <div className="flex justify-end border-t border-white/10 pt-4">
+          <button type="submit" disabled={!canSubmit} className={buttonClass({ size: 'sm' })}>
+            <BadgeCheck className="h-3.5 w-3.5" /> 直接授予
+          </button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+// ─── 页面 ───────────────────────────────────────────────────────────────────
+
+export default function CreatorPage({ admin = false }: { admin?: boolean }) {
+  const toast = useToast();
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState<null | 'login' | 'error'>(null);
+  const [record, setRecord] = useState<CreatorRecord | null>(null);
+  const [records, setRecords] = useState<CreatorRecord[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setFailed(null);
+    try {
+      if (admin) {
+        setRecords(await api.get<CreatorRecord[]>('/api/admin/creators', { page }));
+      } else {
+        setRecord((await api.get<{ record: CreatorRecord | null }>('/api/creator')).record ?? null);
+      }
+    } catch (error) {
+      setFailed(error instanceof ApiError && error.status === 401 ? 'login' : 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [admin, page]);
+
+  useEffect(() => {
+    void load();
+  }, [load, revision]);
+
+  const refresh = useCallback(() => setRevision((n) => n + 1), []);
+
+  const decide = useCallback(
+    async (target: CreatorRecord, action: DecideAction, value: string) => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        await api.post('/api/admin/creators', {
+          action,
+          uid: target.user?.uid,
+          version: target.version,
+          value,
+        });
+        toast.success(
+          action === 'approve' ? '已通过认证' : action === 'reject' ? '已驳回申请' : '已撤销认证',
+        );
+        refresh();
+      } catch (error) {
+        toast.error(error instanceof ApiError ? error.message : '操作失败，请稍后再试');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, toast, refresh],
+  );
+
+  const grant = useCallback(
+    async (uid: number, title: string) => {
+      if (busy) return;
+      setBusy(true);
+      try {
+        await api.post('/api/admin/creators', { action: 'grant', uid, value: title });
+        toast.success('认证已授予');
+        refresh();
+      } catch (error) {
+        toast.error(error instanceof ApiError ? error.message : '操作失败，请稍后再试');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, toast, refresh],
+  );
+
+  if (failed) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 lg:py-10">
+        <Card className="flex flex-col items-center gap-3 px-4 py-10 text-sm text-muted" hover={false}>
+          {failed === 'login' ? '请先登录后查看创作者认证' : '页面加载失败，请稍后再试'}
+          {failed === 'login' ? (
+            <Link to="/login?next=%2Fme%2Fcreator" className={buttonClass({ size: 'sm' })}>
+              去登录
+            </Link>
+          ) : (
+            <button type="button" className={buttonClass({ variant: 'ghost', size: 'sm' })} onClick={() => refresh()}>
+              <RefreshCw className="h-3.5 w-3.5" /> 重试
+            </button>
+          )}
+        </Card>
+      </div>
+    );
+  }
+
+  if (admin) {
+    const hasNext = records.length >= PAGE_SIZE;
+    return (
+      <div className="mx-auto w-full max-w-4xl space-y-6 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+        <SectionHeading
+          eyebrow="Admin · Creator"
+          title="创作者认证管理"
+          description="审核用户提交的认证申请，或按 UID 直接授予；所有操作都会记录到管理员审计日志。"
+          action={
+            <Link to="/admin" className={buttonClass({ variant: 'ghost', size: 'sm' })}>
+              <ArrowLeft className="h-3.5 w-3.5" /> 返回后台
+            </Link>
+          }
+        />
+        <GrantCard busy={busy} onGrant={(uid, title) => void grant(uid, title)} />
+        {loading ? (
+          <Card className="flex items-center justify-center px-4 py-10 text-sm text-muted" hover={false}>
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 认证记录加载中…
+          </Card>
+        ) : records.length === 0 ? (
+          <EmptyState
+            title="暂无认证记录"
+            description="用户提交申请或管理员授予认证后会出现在这里。"
+            icon={BadgeCheck}
+            compact
+          />
+        ) : (
+          <>
+            {records.map((entry) => (
+              <AdminCreatorCard key={entry.version} record={entry} busy={busy} onDecide={(action, value) => void decide(entry, action, value)} />
+            ))}
+            <div className="flex items-center justify-center gap-4">
+              <button
+                type="button"
+                className={buttonClass({ variant: 'secondary', size: 'sm' })}
+                disabled={page === 1}
+                onClick={() => setPage((n) => Math.max(1, n - 1))}
+              >
+                上一页
+              </button>
+              <span className="text-xs text-muted">第 {page} 页</span>
+              <button
+                type="button"
+                className={buttonClass({ variant: 'secondary', size: 'sm' })}
+                disabled={!hasNext}
+                onClick={() => setPage((n) => n + 1)}
+              >
+                下一页
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const canApply = !record || record.status === '已驳回' || record.status === '已撤销';
+
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
+      <SectionHeading
+        eyebrow="Creator Verification"
+        title="创作者认证"
+        description="提交创作领域、代表作品与归属证明，通过审核后昵称旁会展示专属认证标识。"
+        action={
+          <Link to="/me" className={buttonClass({ variant: 'ghost', size: 'sm' })}>
+            <ArrowLeft className="h-3.5 w-3.5" /> 返回个人中心
+          </Link>
+        }
+      />
+      {loading ? (
+        <Card className="flex items-center justify-center px-4 py-10 text-sm text-muted" hover={false}>
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 认证状态加载中…
+        </Card>
+      ) : (
+        <>
+          {record ? <StatusCard record={record} /> : null}
+          {canApply ? (
+            <ApplicationForm record={record} onSubmitted={() => refresh()} />
+          ) : (
+            <Card hover={false} className="text-xs leading-relaxed text-muted">
+              当前认证状态不支持重复提交；如需修改认证信息请联系管理员处理。
+            </Card>
+          )}
+        </>
+      )}
+    </div>
+  );
 }

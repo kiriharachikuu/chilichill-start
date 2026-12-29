@@ -25,7 +25,7 @@ export function creatorRoutes(app:FastifyInstance){
       await tx.creatorVerification.upsert({where:{userId},create:{userId,...data},update:data});
       return true;
     });
-    return ok?{ok}:reply.code(409).send({message:'已有申请或已认证'});
+    return ok?{ok}:reply.code(409).send({error:{message:'已有进行中的申请或已通过认证，请勿重复提交'}});
   });
   app.get('/api/admin/creators',admin,async(req,reply)=>{
     reply.header('Cache-Control','private, no-store');
@@ -37,7 +37,7 @@ export function creatorRoutes(app:FastifyInstance){
     const {uid,action,version,value}=decision.parse(req.body);
     const status=states[action];
     const verified=status==='已认证';
-    if(verified && value.length>40) return reply.code(400).send({message:'头衔最多40字'});
+    if(verified && value.length>40) return reply.code(400).send({error:{message:'认证头衔最多 40 字'}});
     const error=await prisma.$transaction(async tx=>{
       const user=await tx.user.findUnique({where:{uid},select:{id:true,verification:true}});
       if(!user)return '用户不存在';
@@ -50,7 +50,7 @@ export function creatorRoutes(app:FastifyInstance){
       await tx.notification.create({data:{userId,type:'CREATOR',title:`创作者认证${status}`,content:value,linkUrl:'/me/creator'}});
       return null;
     });
-    return error?reply.code(409).send({message:error}):{ok:true};
+    return error?reply.code(409).send({error:{message:error}}):{ok:true};
   });
   app.get('/api/creator/titles',async req=>{
     const {uids}=z.object({uids:z.string().regex(/^\d{1,9}(,\d{1,9}){0,99}$/)}).parse(req.query);

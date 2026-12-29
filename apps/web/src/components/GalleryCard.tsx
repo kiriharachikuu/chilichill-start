@@ -70,7 +70,7 @@ const GalleryCard = memo(function GalleryCard({ image, likePending, onOpen, onTo
                 to={spaceHref(image.uploader.uid)}
                 className="mt-0.5 block w-fit max-w-full truncate text-[10px] text-muted hover:text-amber"
               >
-                @{image.uploader.nickname}<CreatorMark uid={image.uploader.uid}/>
+                @{image.uploader.nickname}<CreatorMark compact uid={image.uploader.uid}/>
               </Link>
             ) : (
               <p className="mt-0.5 truncate text-[10px] text-muted">粉丝投稿</p>
