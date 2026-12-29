@@ -28,6 +28,23 @@ import NotFoundPage from './pages/NotFoundPage';
 // 控制舱整组按需加载：普通访客无需下载后台代码
 const AdminLayout = lazy(() => import('./pages/admin/AdminLayout'));
 const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage'));
+import { useLocation as useVisitLocation } from 'react-router-dom';
+import { useEffect as useVisitEffect, useRef as useVisitRef } from 'react';
+const AdminVisitorsPage = lazy(() => import('./pages/admin/AdminVisitorsPage'));
+function VisitTracker(){
+  const {pathname}=useVisitLocation();
+  const previous=useVisitRef('');
+  useVisitEffect(()=>{
+    if(previous.current===pathname)return;
+    const first=!previous.current;
+    previous.current=pathname;
+    const name=pathname==='/'?'home':/^\/groups\/[^/]+$/.test(pathname)?'group':/^\/activities\/[^/]+$/.test(pathname)?'activity':/^\/space\/[^/]+$/.test(pathname)?'space':pathname.slice(1);
+    if(!/^(home|group|groups|sites|activities|activity|gallery|about|login|terms|privacy|developers|blackhouse|space|me|submit)$/.test(name))return;
+    const source=!first||document.referrer.startsWith(location.origin+'/')?'站内':!document.referrer?'直接':/bing\.|baidu\.|google\./i.test(document.referrer)?'搜索':'外部';
+    void fetch('/api/visits',{method:'POST',referrerPolicy:'no-referrer',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,source})}).catch(()=>{});
+  },[pathname]);
+  return null;
+}
 const AdminReviewPage = lazy(() => import('./pages/admin/AdminReviewPage'));
 const AdminContentPage = lazy(() => import('./pages/admin/AdminContentPage'));
 const AdminActivitiesPage = lazy(() => import('./pages/admin/AdminActivitiesPage'));
@@ -106,6 +123,7 @@ export default function App() {
       <BrowserRouter>
         <MaintenanceGate>
           <ToastProvider>
+            <><VisitTracker/>
             <Routes>
             <Route element={<AppShell />}>
               <Route index element={<HomePage />} />
@@ -171,6 +189,7 @@ export default function App() {
               <Route path="admin" element={<ProtectedAdminRoute />}>
                 <Route element={<AdminLayout />}>
                   <Route index element={<AdminDashboardPage />} />
+                  <Route path="visitors" element={<AdminVisitorsPage />} />
                   <Route path="review" element={<AdminReviewPage />} />
                   <Route path="content" element={<AdminContentPage />} />
                   <Route path="activities" element={<AdminActivitiesPage />} />
@@ -188,7 +207,7 @@ export default function App() {
 
               <Route path="*" element={<NotFoundPage />} />
             </Route>
-          </Routes>
+          </Routes></>
           </ToastProvider>
         </MaintenanceGate>
       </BrowserRouter>

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import SectionHeading from '../components/SectionHeading';
 
 // 政策版本号：内容有实质变更时更新此处，并同步更新「更新提示」与「生效日期」
-const POLICY_VERSION = 'v3.1';
+const POLICY_VERSION = 'v3.2';
 const UPDATED_DATE = '2026-12-29';
 const EFFECTIVE_DATE = '2026-12-29';
 
@@ -47,6 +47,7 @@ export default function PrivacyPage() {
       <div className="space-y-4">
         <section className="border border-amber/40 bg-amber-50 px-5 py-4">
           <h2 className="text-sm font-black text-ink">更新提示</h2>
+          <p>为统计访问和防止批量采集，启用访客审计后，游客和登录用户的 IP、本地推断地区、访问时间、页面和来源类别、接口、公开资源编号、页码、状态码、设备及浏览器类别、已验证账号 ID 和异常标记会被记录。访客日志不保存密码、令牌、查询词或表单正文。普通明细默认保留 30 天，异常明细默认 90 天，按小时清理。无身份标识的每日总数可长期保存。封禁地址保留至解封或到期清理，永久封禁持续至解除。仅管理员可查看，查看完整地址及管理操作留痕。可通过本政策列明的联系方式申请查询、更正、删除或申诉。</p>
           <p className="mt-2 text-sm leading-relaxed text-muted">
             为防范数据批量抓取与账号滥用（例如利用站内信息进行批量群发骚扰），我们升级了账号安全机制：
             在您注册与登录时，我们会将<Em>您的 IP 地址与操作时间同您的账号关联存储</Em>，仅用于滥用溯源与账号安全（详见第

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import SectionHeading from '../components/SectionHeading';
 
 // 协议版本号：内容有实质变更时更新此处，并同步更新「更新提示」与「生效日期」
-const AGREEMENT_VERSION = 'v2.1';
+const AGREEMENT_VERSION = 'v2.2';
 const EFFECTIVE_DATE = '2026-12-29';
 
 function Clause({ children }: { children: ReactNode }) {
@@ -49,6 +49,7 @@ export default function TermsPage() {
         title="用户协议"
         description={`版本 ${AGREEMENT_VERSION} · 生效于 ${EFFECTIVE_DATE}`}
       />
+      <p className="text-sm text-muted">更新提示：本站可依据隐私政策记录游客和登录用户的访问行为。对异常批量采集等行为，管理员核实后可限制相关 IP 的接口访问。如遇误判，请联系本站申诉。</p>
 
       <div className="space-y-4">
         <Chapter id="intro" title="导言">

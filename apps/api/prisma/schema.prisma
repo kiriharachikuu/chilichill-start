@@ -336,6 +336,19 @@ model CommentReport {
 // 后台敏感操作日志（如站长调整用户组），仅供审计查询。
 // 纯追加历史记录：不与 User 建外键关系（actorId 仅保留文本值），
 // 避免用户删除被审计外键阻塞、或审计记录随用户级联丢失。
+model VisitorBlock {
+  ip String @id
+  id String @unique
+  until BigInt
+  reason String
+  @@index([until])
+}
+
+model VisitorRules {
+  id Int @id
+  data String
+}
+
 model AdminAuditLog {
   id            String   @id @default(cuid())
   actorId       String

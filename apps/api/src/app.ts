@@ -12,6 +12,7 @@ import { env } from './env';
 import { registerErrorHandler } from './lib/errors';
 import { enforcePublicReadRateLimit } from './lib/rate-limit';
 import { registerAuthPlugin } from './plugins/auth';
+import { registerVisitorAudit } from './plugins/visitor-audit';
 import { registerMaintenanceGate } from './plugins/maintenance';
 import { adminContentRoutes } from './routes/admin/content';
 import { adminDashboardRoutes } from './routes/admin/dashboard';
@@ -80,7 +81,7 @@ export async function buildApp() {
 
   // 测试环境（fastify.inject）关闭请求日志，避免输出噪音
   // trustProxy 仅在反向代理部署（TRUST_PROXY=true）时开启，避免直连场景伪造 X-Forwarded-For 绕过 IP 限流
-  const app = Fastify({ logger: env.nodeEnv !== 'test', trustProxy: env.trustProxy });
+  const app = Fastify({ logger: env.nodeEnv !== 'test', trustProxy: env.trustProxy ? (process.env.TRUSTED_PROXIES || 'loopback').split(',').map(s=>s.trim()) : false });
 
   // 安全响应头（XSS/嗅探/缓存等基础防护）；API 以 JSON 与静态上传为主，CSP 走默认策略
   await app.register(helmet);
@@ -116,8 +117,10 @@ export async function buildApp() {
 
   registerErrorHandler(app);
   registerAuthPlugin(app);
+  if (process.env.VISITOR_AUDIT_DB) await registerVisitorAudit(app, process.env.VISITOR_AUDIT_DB);
   // 维护模式闸门：需在业务路由注册前挂载，onRequest 阶段拦截非管理员请求
   registerMaintenanceGate(app);
+  if (!process.env.VISITOR_AUDIT_DB) app.post('/api/visits', async (_,reply)=>reply.code(204).send());
   // 公开读接口限流：preHandler 阶段按端点家族 + IP 计数，防爬虫批量拉取
   app.addHook('preHandler', async (request) => {
     enforcePublicReadRateLimit(request);
