@@ -844,6 +844,7 @@ export const NOTIFICATION_TYPES = [
   'COMMENT_REPLY',
   'COMMENT_RECEIVED',
   'LIKE_RECEIVED',
+  'CREATOR',
   'BADGE_GRANTED',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -862,6 +863,7 @@ export const NOTIFICATION_TYPE_LABELS: Record<AnyNotificationType, string> = {
   COMMENT_REPLY: '评论被回复',
   COMMENT_RECEIVED: '收到评论',
   LIKE_RECEIVED: '收到点赞',
+  CREATOR: '创作者认证',
   BADGE_GRANTED: '获得勋章',
   FOLLOW_RECEIVED: '新增关注',
   FOLLOWED_NEW_WORK: '关注动态',
@@ -881,7 +883,7 @@ export const NOTIFICATION_CATEGORY_TYPES: Record<NotificationCategory, readonly 
   LIKE: ['LIKE_RECEIVED'],
   COMMENT: ['COMMENT_REPLY', 'COMMENT_RECEIVED'],
   SOCIAL: SOCIAL_NOTIFICATION_TYPES,
-  SYSTEM: ['PENALTY', 'PENALTY_REVOKED', 'SUBMISSION_APPROVED', 'SUBMISSION_REJECTED', 'BADGE_GRANTED'],
+  SYSTEM: ['CREATOR', 'PENALTY', 'PENALTY_REVOKED', 'SUBMISSION_APPROVED', 'SUBMISSION_REJECTED', 'BADGE_GRANTED'],
 };
 
 export interface NotificationItem {

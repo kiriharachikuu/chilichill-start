@@ -12,6 +12,7 @@ interface GalleryCardProps {
   // 图片实际加载完成后上报真实尺寸，用于修正瀑布流占位
   onMeasure?: (id: string, width: number, height: number) => void;
 }
+import { CreatorMark } from './CreatorMark';
 
 // 画廊卡片：瀑布流单元，图片可点击进详情弹窗，底部信息条展示标题与点赞/评论数
 // 瀑布流卡片数量多，memo 避免父级无关状态更新触发全量重渲染
@@ -69,7 +70,7 @@ const GalleryCard = memo(function GalleryCard({ image, likePending, onOpen, onTo
                 to={spaceHref(image.uploader.uid)}
                 className="mt-0.5 block w-fit max-w-full truncate text-[10px] text-muted hover:text-amber"
               >
-                @{image.uploader.nickname}
+                @{image.uploader.nickname}<CreatorMark uid={image.uploader.uid}/>
               </Link>
             ) : (
               <p className="mt-0.5 truncate text-[10px] text-muted">粉丝投稿</p>

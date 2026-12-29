@@ -54,6 +54,7 @@ const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage'));
 const AdminQQBotPage = lazy(() => import('./pages/admin/AdminQQBotPage'));
 const AdminTagsPage = lazy(() => import('./pages/admin/AdminTagsPage'));
 const AdminRulesPage = lazy(() => import('./pages/admin/AdminRulesPage'));
+const CreatorPage = lazy(() => import('./pages/CreatorPage'));
 const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage'));
 const AdminOAuthAppsPage = lazy(() => import('./pages/admin/AdminOAuthAppsPage'));
 const AdminBadgesPage = lazy(() => import('./pages/admin/AdminBadgesPage'));
@@ -176,6 +177,7 @@ export default function App() {
                 }
               />
               <Route path="submit" element={<SubmitPage />} />
+              <Route path="me/creator" element={<CreatorPage />} />
               <Route path="me" element={<MePage />} />
               <Route path="space/:uid" element={<SpacePage />} />
               <Route path="login" element={<LoginPage />} />
@@ -199,6 +201,7 @@ export default function App() {
                   <Route path="qq-bot" element={<AdminQQBotPage />} />
                   <Route path="tags" element={<AdminTagsPage />} />
                   <Route path="rules" element={<AdminRulesPage />} />
+                  <Route path="creators" element={<CreatorPage admin />} />
                   <Route path="users" element={<AdminUsersPage />} />
                   <Route path="oauth-apps" element={<AdminOAuthAppsPage />} />
                   <Route path="badges" element={<AdminBadgesPage />} />

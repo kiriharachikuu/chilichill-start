@@ -51,6 +51,7 @@ const TYPE_META: Record<AnyNotificationType, { icon: LucideIcon; tone: BadgeTone
   COMMENT_REPLY: { icon: MessageSquare, tone: 'aurora' },
   COMMENT_RECEIVED: { icon: MessagesSquare, tone: 'aurora' },
   LIKE_RECEIVED: { icon: Heart, tone: 'violet' },
+  CREATOR: { icon: Award, tone: 'violet' },
   BADGE_GRANTED: { icon: Award, tone: 'violet' },
   FOLLOW_RECEIVED: { icon: UserPlus, tone: 'mint' },
   FOLLOWED_NEW_WORK: { icon: Images, tone: 'aurora' },

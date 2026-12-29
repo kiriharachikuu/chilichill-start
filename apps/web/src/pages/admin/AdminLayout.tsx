@@ -59,6 +59,7 @@ const ADMIN_NAV_GROUPS: { title: string; items: AdminNavItem[] }[] = [
   {
     title: '成员与系统',
     items: [
+      { to: '/admin/creators', label: '创作者认证', icon: Users, permission: PERMISSIONS.USER_MANAGE },
       { to: '/admin/users', label: '用户管理', icon: Users, permission: PERMISSIONS.USER_MANAGE },
       { to: '/admin/oauth-apps', label: '接入应用', icon: KeyRound, permission: PERMISSIONS.SYSTEM_MANAGE },
       { to: '/admin/badges', label: '勋章管理', icon: Award, permission: PERMISSIONS.SYSTEM_MANAGE },

@@ -12,6 +12,7 @@ import {
   type SpaceResponse,
   type SpaceResourcesResponse,
 } from '@spaceport/shared';
+import { CreatorMark } from '../components/CreatorMark';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDateTime, gradientFor, initialOf } from '../lib/format';
@@ -321,7 +322,7 @@ export default function SpacePage() {
             </div>
             <div className="min-w-0 flex-1 pb-1 pt-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-bold text-ink">{user.nickname}</h1>
+                <h1 className="text-2xl font-bold text-ink">{user.nickname}<CreatorMark uid={user.uid}/></h1>
                 <span className="rounded-full border border-amber/30 bg-amber/10 px-2.5 py-0.5 font-mono text-xs text-amber">
                   UID {user.uid}
                 </span>

@@ -180,5 +180,6 @@ export async function buildApp() {
     stopQQBotWS();
   });
 
+  (await import('./routes/creator')).registerCreators(app);
   return app;
 }

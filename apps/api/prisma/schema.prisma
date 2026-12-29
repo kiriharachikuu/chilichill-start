@@ -13,7 +13,20 @@ datasource db {
 
 // SQLite 不支持 enum，所有枚举以 String 存储，取值由 @spaceport/shared 约束。
 
+model CreatorVerification {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status String
+  materials String @default("")
+  title String @default("")
+  reason String @default("")
+  version String @default(cuid())
+  updatedAt DateTime @updatedAt
+  @@index([status, updatedAt])
+}
+
 model User {
+  verification CreatorVerification?
   id           String       @id @default(cuid())
   // 6 位纯数字 uid，从 100001 递增，用于个人空间地址 /space/:uid（注册时分配，历史数据由迁移回填）
   uid          Int?         @unique
