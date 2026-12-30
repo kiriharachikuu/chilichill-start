@@ -6,6 +6,8 @@ export interface AuthUser {
   sub: string;
   role: string;
   nickname?: string;
+  /** 签发时的 tokenVersion 快照：与数据库当前值不一致即视为旧 token，强制重新登录 */
+  ver?: number;
 }
 
 declare module '@fastify/jwt' {
@@ -64,14 +66,16 @@ async function loadRoleWithAudit(request: FastifyRequest, userId: string): Promi
 }
 
 export function registerAuthPlugin(app: FastifyInstance) {
-  // 封号用户拦截：永久封号期间禁止登录及一切需登录的操作。
+  // 封号用户拦截 + 会话版本校验：永久封号期间禁止登录及一切需登录的操作。
   // 每次鉴权实时读库，封号立即生效（不依赖 token 过期）；用户已删除时旧 token 同步失效。
+  // tokenVersion 不一致（如改密码后自增）→ 所有已签发 token 立即失效。
+  // 旧 token 无 ver 字段按 0 处理：与默认版本号对齐，存量登录态不受影响。
   const loadAccountGate = async (request: FastifyRequest, userId: string): Promise<void> => {
-    let account: { bannedAt: Date | null } | null;
+    let account: { bannedAt: Date | null; tokenVersion: number } | null;
     try {
       account = await prisma.user.findUnique({
         where: { id: userId },
-        select: { bannedAt: true },
+        select: { bannedAt: true, tokenVersion: true },
       });
     } catch (error) {
       request.log.error(
@@ -85,6 +89,9 @@ export function registerAuthPlugin(app: FastifyInstance) {
     }
     if (account.bannedAt) {
       throw new HttpError(403, 'ACCOUNT_BANNED', '该账号已被永久封禁，禁止登录及一切操作');
+    }
+    if ((request.user?.ver ?? 0) !== account.tokenVersion) {
+      throw new HttpError(401, 'SESSION_REVOKED', '登录状态已变更，请重新登录');
     }
   };
 

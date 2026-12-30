@@ -76,6 +76,7 @@ interface UserRow {
   province: string | null;
   city: string | null;
   role: string;
+  tokenVersion: number;
   warningCount: number;
   muteCount: number;
   bannedAt: Date | null;
@@ -140,11 +141,12 @@ export async function createUserWithUid(data: {
 function issueToken(
   app: FastifyInstance,
   reply: FastifyReply,
-  user: { id: string; role: string; nickname: string },
+  user: { id: string; role: string; nickname: string; tokenVersion?: number },
   maxAge: number | null = COOKIE_MAX_AGE,
 ) {
+  // ver = tokenVersion 快照：改密码时版本号自增，旧 token 立即失效（见 plugins/auth.ts 校验）
   const token = app.jwt.sign(
-    { sub: user.id, role: user.role, nickname: user.nickname },
+    { sub: user.id, role: user.role, nickname: user.nickname, ver: user.tokenVersion ?? 0 },
     { expiresIn: maxAge ?? COOKIE_MAX_AGE },
   );
 
@@ -224,7 +226,7 @@ export function authRoutes(app: FastifyInstance) {
         if (registrationSettings.emailCodeRequired && body.code) {
           await consumeRegistrationCode(email, body.code);
         }
-        const passwordHash = await bcrypt.hash(body.password, 10);
+        const passwordHash = await bcrypt.hash(body.password, 12);
         return createUserWithUid({
           email,
           nickname: body.nickname,

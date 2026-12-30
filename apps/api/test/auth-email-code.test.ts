@@ -136,14 +136,17 @@ describe('发送注册验证码', () => {
     expect(mails).toHaveLength(1);
   });
 
-  it('已注册邮箱不再发送验证码', async () => {
+  it('已注册邮箱返回与正常一致的响应但不发信（防邮箱枚举）', async () => {
     await prisma.user.create({
       data: { email: TEST_EMAILS[2], nickname: '已注册', passwordHash: 'test-only', uid: 900101 },
     });
 
     const response = await sendCode(TEST_EMAILS[2]);
-    expect(response.statusCode).toBe(409);
-    expect(response.json<{ error: { code: string } }>().error.code).toBe('EMAIL_TAKEN');
+    // 防枚举：响应结构与未注册邮箱完全一致（成功 + 标准冷却秒数），但实际不发邮件
+    expect(response.statusCode).toBe(200);
+    const body = response.json<{ expiresInSeconds: number; retryAfterSeconds: number }>();
+    expect(body.expiresInSeconds).toBe(env.emailCode.ttlMinutes * 60);
+    expect(body.retryAfterSeconds).toBe(env.emailCode.cooldownSeconds);
     expect(mails).toHaveLength(0);
   });
 

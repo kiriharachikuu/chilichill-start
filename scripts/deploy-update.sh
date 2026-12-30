@@ -179,6 +179,19 @@ npm run build
 ok "构建完成，前端产物: apps/web/dist"
 
 # ── 5. 重启服务 ────────────────────────────────────────
+step "收紧敏感文件权限"
+# .env 与 SQLite 数据文件只允许属主读写（脚本以 root 运行时即 root:root 600）
+if [ -f "$APP_DIR/apps/api/.env" ]; then
+  chmod 600 "$APP_DIR/apps/api/.env"
+  ok "apps/api/.env → 600"
+fi
+for DB_FILE_PATH in "$DB_FILE" "$DB_FILE-wal" "$DB_FILE-shm" "$DB_FILE".bak-*; do
+  if [ -f "$APP_DIR/$DB_FILE_PATH" ]; then
+    chmod 600 "$APP_DIR/$DB_FILE_PATH"
+    ok "$(basename "$DB_FILE_PATH") → 600"
+  fi
+done
+
 step "重启服务"
 RESTARTED=false
 if command -v pm2 >/dev/null 2>&1 && pm2 describe "$PROCESS_NAME" >/dev/null 2>&1; then

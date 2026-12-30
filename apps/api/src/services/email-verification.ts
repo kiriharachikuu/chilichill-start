@@ -90,7 +90,17 @@ export async function sendRegistrationCode(
 
   const existingUser = await prisma.user.findUnique({ where: { email: normalized }, select: { id: true } });
   if (existingUser) {
-    throw new HttpError(409, 'EMAIL_TAKEN', '该邮箱已注册，请直接登录');
+    // 防邮箱枚举：已注册邮箱返回与正常发送完全一致的响应结构（不投递、不落库），
+    // 攻击者无法通过本接口探测邮箱是否已注册；真实注册时仍会被 EMAIL_TAKEN 拦截
+    log.info(
+      { event: 'email_code.suppressed_registered', email: maskEmail(normalized) },
+      '已注册邮箱请求注册验证码，已静默跳过（防枚举）',
+    );
+    return {
+      expiresInSeconds: env.emailCode.ttlMinutes * 60,
+      retryAfterSeconds: env.emailCode.cooldownSeconds,
+      devCode: undefined,
+    };
   }
 
   enforceIpLimit(ip);

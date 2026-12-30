@@ -39,6 +39,8 @@ model User {
   province     String?
   city         String?
   passwordHash String
+  // 会话失效版本号：JWT 签发时携带快照，改密码时自增使所有已签发 token 立即失效
+  tokenVersion Int          @default(0)
   role         String       @default("USER")
   // 注册/登录 IP 留痕：滥用溯源用（如群发采集器账号定位），注册时写 registerIp，登录会话时刷新 lastLogin*
   registerIp   String?

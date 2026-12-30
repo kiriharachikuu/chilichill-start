@@ -243,7 +243,7 @@ export function adminUsersRoutes(app: FastifyInstance) {
     const body = adminCreateUserSchema.parse(request.body ?? {});
     const email = body.email.toLowerCase();
 
-    const passwordHash = await bcrypt.hash(body.password, 10);
+    const passwordHash = await bcrypt.hash(body.password, 12);
     const consent = { policyConsentAt: new Date(), policyConsentVersion: POLICY_VERSION };
 
     let user;

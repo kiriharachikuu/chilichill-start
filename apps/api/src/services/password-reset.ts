@@ -242,8 +242,9 @@ export async function resetPassword(
     throw new HttpError(400, 'CODE_NOT_FOUND', '请先获取密码重置验证码');
   }
 
-  const passwordHash = await bcrypt.hash(newPassword, 10);
-  await prisma.user.update({ where: { id: user.id }, data: { passwordHash } });
+  const passwordHash = await bcrypt.hash(newPassword, 12);
+  // 改密即全端踢出：tokenVersion 自增使所有已签发 JWT 立即失效
+  await prisma.user.update({ where: { id: user.id }, data: { passwordHash, tokenVersion: { increment: 1 } } });
 
   log.info(
     { event: 'password_reset.completed', userId: user.id },

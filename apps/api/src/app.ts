@@ -85,8 +85,32 @@ export async function buildApp() {
   // trustProxy 仅在反向代理部署（TRUST_PROXY=true）时开启，避免直连场景伪造 X-Forwarded-For 绕过 IP 限流
   const app = Fastify({ logger: env.nodeEnv !== 'test', trustProxy: env.trustProxy ? (process.env.TRUSTED_PROXIES || 'loopback').split(',').map(s=>s.trim()) : false });
 
-  // 安全响应头（XSS/嗅探/缓存等基础防护）；API 以 JSON 与静态上传为主，CSP 走默认策略
-  await app.register(helmet);
+  // 安全响应头：nosniff / frame-ancestors 等由 helmet 统一下发；
+  // CSP 仅约束 API 域响应（前端静态资源由 Nginx 托管，其响应头在站点 Nginx 配置中设置）。
+  // API 不渲染 HTML，CSP 主要作为深度防御兜底。
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      useDefaults: true,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        // PlatformBadge 等组件使用内联 style 属性，需要 unsafe-inline
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+        connectSrc: ["'self'"],
+        frameAncestors: ["'none'"],
+        upgradeInsecureRequests: [],
+      },
+    },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  });
+
+  // Permissions-Policy：禁用高权限浏览器能力（站点无摄像头/麦克风/定位/支付需求）；
+  // helmet v8 已移除该选项，改为手动下发
+  app.addHook('onSend', async (_request, reply) => {
+    reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  });
 
   // 跨域白名单：配置了 CORS_ORIGINS 时严格匹配；未配置时仅开发环境放行本机调试来源，生产拒绝跨域（同源部署无需跨域）
   await app.register(cors, {
